@@ -28,22 +28,22 @@ export default function SignupPage() {
     const result = await signUp.email({ name, email, password });
     if (result.error) {
       setServerError(result.error.message);
-      console.log(result.error)
       return;
     }
-    router.push("/");
+    router.replace("/explorar");
+    router.refresh();
   }
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-16">
       <div className="w-full max-w-xl">
         <div className="rounded-2xl  p-[2px]">
-          <div className="rounded-2xl  px-8 py-10 sm:px-12 sm:py-12">
-            <h1 className="text-center font-gabarito text-4xl font-bold text-neon-white sm:text-5xl">
-              Create your account
+          <div className="rounded-2xl border border-line px-8 py-10 sm:px-12 sm:py-12">
+            <h1 className="text-center font-ui text-4xl font-bold text-ink sm:text-5xl">
+              Criar conta
             </h1>
-            <p className="mt-3 text-center text-base text-neon-gray sm:text-lg">
-              Join Ahoy and start navigating
+            <p className="mt-3 text-center text-base text-muted sm:text-lg">
+              Cria um perfil para partilhares os teus artefactos.
             </p>
 
             {serverError && (
@@ -59,19 +59,19 @@ export default function SignupPage() {
               <div>
                 <label
                   htmlFor="name"
-                  className="mb-2 block text-base font-medium text-neon-white/80"
+                  className="mb-2 block text-base font-medium text-ink"
                 >
-                  Name
+                  Nome
                 </label>
                 <input
                   id="name"
                   type="text"
                   autoComplete="name"
                   {...register("name")}
-                  className={`h-13 w-full rounded-lg border  px-5 text-base text-neon-white outline-none placeholder:text-neon-white/40 focus:border-neon-pink ${
-                    errors.name ? "border-red-500" : "border-neon-white/20"
+                  className={`h-13 w-full rounded-lg border  px-5 text-base text-ink outline-none placeholder:text-muted focus:border-navy ${
+                    errors.name ? "border-red-500" : "border-line"
                   }`}
-                  placeholder="Your name"
+                  placeholder="O teu nome"
                 />
                 {errors.name && (
                   <p className="mt-1.5 text-sm text-red-500">
@@ -83,7 +83,7 @@ export default function SignupPage() {
               <div>
                 <label
                   htmlFor="email"
-                  className="mb-2 block text-base font-medium text-neon-white/80"
+                  className="mb-2 block text-base font-medium text-ink"
                 >
                   Email
                 </label>
@@ -92,10 +92,10 @@ export default function SignupPage() {
                   type="email"
                   autoComplete="email"
                   {...register("email")}
-                  className={`h-13 w-full rounded-lg border  px-5 text-base text-neon-white outline-none placeholder:text-neon-white/40 focus:border-neon-pink ${
-                    errors.email ? "border-red-500" : "border-neon-white/20"
+                  className={`h-13 w-full rounded-lg border  px-5 text-base text-ink outline-none placeholder:text-muted focus:border-navy ${
+                    errors.email ? "border-red-500" : "border-line"
                   }`}
-                  placeholder="you@example.com"
+                  placeholder="nome@exemplo.pt"
                 />
                 {errors.email && (
                   <p className="mt-1.5 text-sm text-red-500">
@@ -107,9 +107,9 @@ export default function SignupPage() {
               <div>
                 <label
                   htmlFor="password"
-                  className="mb-2 block text-base font-medium text-neon-white/80"
+                  className="mb-2 block text-base font-medium text-ink"
                 >
-                  Password
+                  Palavra-passe
                 </label>
                 <div className="relative">
                   <input
@@ -117,19 +117,19 @@ export default function SignupPage() {
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
                     {...register("password")}
-                    className={`h-13 w-full rounded-lg border  px-5 pr-14 text-base text-neon-white outline-none placeholder:text-neon-white/40 focus:border-neon-pink ${
+                    className={`h-13 w-full rounded-lg border  px-5 pr-14 text-base text-ink outline-none placeholder:text-muted focus:border-navy ${
                       errors.password
                         ? "border-red-500"
-                        : "border-neon-white/20"
+                        : "border-line"
                     }`}
                     placeholder="••••••••"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-neon-white/50 hover:text-neon-white"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-sm text-muted hover:text-ink"
                   >
-                    {showPassword ? "Hide" : "Show"}
+                    {showPassword ? "Ocultar" : "Mostrar"}
                   </button>
                 </div>
                 {errors.password && (
@@ -142,19 +142,19 @@ export default function SignupPage() {
               <div>
                 <label
                   htmlFor="confirmPassword"
-                  className="mb-2 block text-base font-medium text-neon-white/80"
+                  className="mb-2 block text-base font-medium text-ink"
                 >
-                  Confirm password
+                  Confirmar palavra-passe
                 </label>
                 <input
                   id="confirmPassword"
                   type={showPassword ? "text" : "password"}
                   autoComplete="new-password"
                   {...register("confirmPassword")}
-                  className={`h-13 w-full rounded-lg border  px-5 text-base text-neon-white outline-none placeholder:text-neon-white/40 focus:border-neon-pink ${
+                  className={`h-13 w-full rounded-lg border  px-5 text-base text-ink outline-none placeholder:text-muted focus:border-navy ${
                     errors.confirmPassword
                       ? "border-red-500"
-                      : "border-neon-white/20"
+                      : "border-line"
                   }`}
                   placeholder="••••••••"
                 />
@@ -166,26 +166,26 @@ export default function SignupPage() {
               </div>
 
               <div>
-                <label className="flex items-start gap-3 text-base text-neon-white/80">
+                <label className="flex items-start gap-3 text-base text-ink">
                   <input
                     type="checkbox"
                     {...register("acceptTerms")}
-                    className="mt-1 h-5 w-5 shrink-0 accent-neon-pink"
+                    className="mt-1 h-5 w-5 shrink-0 accent-navy"
                   />
                   <span>
-                    I agree to the{" "}
+                    Aceito os{" "}
                     <Link
                       href="/terms"
-                      className="text-neon-pink hover:underline"
+                      className="text-navy hover:underline"
                     >
-                      Terms of Service
+                      Termos de utilização
                     </Link>{" "}
-                    and{" "}
+                    e a{" "}
                     <Link
                       href="/privacy"
-                      className="text-neon-pink hover:underline"
+                      className="text-navy hover:underline"
                     >
-                      Privacy Policy
+                      Política de privacidade
                     </Link>
                   </span>
                 </label>
@@ -199,19 +199,19 @@ export default function SignupPage() {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="mt-4 flex h-14 items-center justify-center rounded-lg bg-zinc-800 text-white text-base font-semibold text-neon-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="mt-4 flex h-14 items-center justify-center rounded-lg bg-teal text-base font-semibold text-ink transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {isSubmitting ? "Creating account..." : "Sign Up"}
+                {isSubmitting ? "A criar conta…" : "Criar conta"}
               </button>
             </form>
 
-            <p className="mt-8 text-center text-base text-neon-gray">
-              Already have an account?{" "}
+            <p className="mt-8 text-center text-base text-muted">
+              Já tens conta?{" "}
               <Link
                 href="/login"
-                className="font-semibold text-neon-pink hover:underline"
+                className="font-semibold text-navy hover:underline"
               >
-                Log in
+                Entrar
               </Link>
             </p>
           </div>
