@@ -1,5 +1,5 @@
-import ObjectCard from "@/src/components/objectCard";
-import type { ObjectListing } from "@/src/lib/objects";
+import ObjectCard from "@/src/features/catalog/objectCard";
+import type { ObjectListing } from "@/src/features/catalog/objects";
 
 export default function SimilarObjects({
   objects,

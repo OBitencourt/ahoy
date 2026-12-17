@@ -1,49 +1,45 @@
-"use client";
-
+import { unitLabel, amountLabel } from "@/src/utils/artifactDetails";
 import Image from "next/image";
+import MediaImage from "@/src/components/mediaImage";
 import Link from "next/link";
-import { useState } from "react";
-import { listingLabels, type ListingType, type ObjectListing } from "@/src/lib/objects";
+import FavoriteButton from "./favoriteButton";
+import {
+  listingLabels,
+  type ObjectListing,
+} from "@/src/features/catalog/objects";
+import { badgeColors, badgeIcons } from "../../utils/artifactDetails";
 
-const badgeIcons: Record<ListingType, string> = {
-  doacao: "/assets/gift-sm.svg",
-  emprestimo: "/assets/repeat-2-sm.svg",
-  aluguer: "/assets/coins-sm.svg",
-};
-
-const badgeColors: Record<ListingType, string> = {
-  doacao: "bg-mint",
-  emprestimo: "bg-sky",
-  aluguer: "bg-sand",
-};
-
-export default function ObjectCard({ object }: { object: ObjectListing }) {
-  const [saved, setSaved] = useState(Boolean(object.saved));
-  const { id, title, type, area, distance, pricePerDay, condition, photo } = object;
+export default function ObjectCard({
+  object,
+  showDistance = true,
+}: {
+  object: ObjectListing;
+  /** No perfil público a localização é só "bairro, cidade" (sem distância). */
+  showDistance?: boolean;
+}) {
+  const {
+    id,
+    title,
+    type,
+    area,
+    city,
+    distance,
+    pricePerDay,
+    condition,
+    photo,
+  } = object;
 
   return (
-    <article className="relative flex flex-col overflow-hidden rounded-2xl border border-line hover:scale-[102%] bg-white transition hover:bg-sand-50 hover:shadow">
-      <div className="relative h-53 shrink-0">
-        <Image
+    <article className="relative flex flex-col overflow-hidden rounded-2xl border border-line bg-white">
+      <div className="relative aspect-[4/3] shrink-0">
+        <MediaImage
           src={photo}
           alt={title}
           fill
           sizes="(min-width: 1200px) 282px, 50vw"
           className="object-cover"
         />
-        <button
-          type="button"
-          className="absolute right-3 top-3 z-10 flex size-11 cursor-pointer items-center justify-center rounded-full bg-white"
-          aria-label={saved ? "Remover dos favoritos" : "Guardar nos favoritos"}
-          aria-pressed={saved}
-          onClick={() => setSaved((value) => !value)}
-        >
-          {saved ? (
-            <Image src="/assets/saved.svg" width={20} height={20} alt="" />
-          ) : (
-            <Image src="/assets/heart.svg" width={20} height={20} alt="" />
-          )}
-        </button>
+        <FavoriteButton id={id} saved={object.saved} round />
       </div>
 
       <div className="flex flex-col items-start gap-2.5 p-4">
@@ -78,7 +74,11 @@ export default function ObjectCard({ object }: { object: ObjectListing }) {
               alt=""
               className="shrink-0"
             />
-            {area} · {distance}
+            {showDistance && distance
+              ? `${area} · ${distance}`
+              : area === city
+                ? city
+                : `${area}, ${city}`}
           </p>
         </div>
 
@@ -86,13 +86,18 @@ export default function ObjectCard({ object }: { object: ObjectListing }) {
           <div className="flex flex-col gap-0.5 whitespace-nowrap">
             {pricePerDay !== undefined ? (
               <p className="text-lg font-bold leading-6.5 text-navy">
-                {pricePerDay} €
-                <span className="text-sm font-normal text-muted"> /dia</span>
+                {amountLabel(pricePerDay)}
+                <span className="text-sm font-normal text-muted">
+                  {" "}
+                  /{unitLabel(object.priceUnit)}
+                </span>
               </p>
             ) : (
               <p className="text-lg font-bold leading-6.5 text-navy">Grátis</p>
             )}
-            <p className="text-xs font-normal leading-4 text-muted">{condition}</p>
+            <p className="text-xs font-normal leading-4 text-muted">
+              {condition}
+            </p>
           </div>
           <Image
             src="/assets/arrow-up-right.svg"

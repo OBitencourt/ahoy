@@ -1,6 +1,7 @@
 import Image from "next/image";
+import MediaImage from "@/src/components/mediaImage";
 import Link from "next/link";
-import type { User } from "@/src/lib/users";
+import type { User } from "@/src/features/account/users";
 
 const STARS = 5;
 
@@ -21,7 +22,7 @@ export default function OwnerCard({ owner }: { owner: User }) {
       </p>
 
       <div className="flex items-center gap-3">
-        <Image
+        <MediaImage
           src={avatar}
           width={56}
           height={56}
@@ -31,20 +32,30 @@ export default function OwnerCard({ owner }: { owner: User }) {
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <p className="truncate text-base font-bold text-on-teal">{name}</p>
           <div className="flex items-center gap-1.5">
-            <span className="flex text-lg leading-none" aria-hidden="true">
-              {Array.from({ length: STARS }, (_, index) => (
-                <span
-                  key={index}
-                  className={index < Math.round(rating) ? "text-star" : "text-line"}
-                >
-                  ★
+            {reviewCount > 0 ? (
+              <>
+                <span className="flex text-lg leading-none" aria-hidden="true">
+                  {Array.from({ length: STARS }, (_, index) => (
+                    <span
+                      key={index}
+                      className={
+                        index < Math.round(rating) ? "text-star" : "text-line"
+                      }
+                    >
+                      ★
+                    </span>
+                  ))}
                 </span>
-              ))}
-            </span>
-            <span className="text-xs font-semibold text-navy">
-              {rating.toFixed(1).replace(".", ",")}/5 · {reviewCount}{" "}
-              {reviewCount === 1 ? "avaliação" : "avaliações"}
-            </span>
+                <span className="text-xs font-semibold text-navy">
+                  {rating.toFixed(1).replace(".", ",")}/5 · {reviewCount}{" "}
+                  {reviewCount === 1 ? "avaliação" : "avaliações"}
+                </span>
+              </>
+            ) : (
+              <span className="text-xs font-semibold text-navy">
+                Sem avaliações
+              </span>
+            )}
           </div>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import Image from "next/image";
-import type { ObjectListing } from "@/src/lib/objects";
-import type { User } from "@/src/lib/users";
+import type { ObjectListing } from "@/src/features/catalog/objects";
+import type { User } from "@/src/features/account/users";
 import { getListingCopy } from "./listing-copy";
 
 export default function ProductDescription({
@@ -12,7 +12,10 @@ export default function ProductDescription({
 }) {
   const { headline, description, includes } = object;
   const [ownerFirstName] = owner.name.split(" ");
-  const { conditionsTitle, conditions } = getListingCopy(object, ownerFirstName);
+  const { conditionsTitle, conditions } = getListingCopy(
+    object,
+    ownerFirstName,
+  );
 
   return (
     <div className="flex flex-col gap-7">

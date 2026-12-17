@@ -1,4 +1,8 @@
-import type { ListingType, ObjectListing } from "@/src/lib/objects";
+import { unitLabel, amountLabel } from "@/src/utils/artifactDetails";
+import type {
+  ListingType,
+  ObjectListing,
+} from "@/src/features/catalog/objects";
 
 export type Condition = {
   icon: string;
@@ -24,14 +28,12 @@ const builders: Record<
   ListingType,
   (object: ObjectListing, ownerName: string) => ListingCopy
 > = {
-  aluguer: ({ pricePerDay, minDays = 1, city }, ownerName) => ({
+  aluguer: ({ pricePerDay, priceUnit, city }, ownerName) => ({
     conditionsTitle: "Como funciona este aluguer",
     conditions: [
       {
         icon: "/assets/calendar-days.svg",
-        title: `${pricePerDay ?? "—"} € por dia · mínimo de ${minDays} ${
-          minDays === 1 ? "dia" : "dias"
-        }`,
+        title: `${pricePerDay === undefined ? "—" : amountLabel(pricePerDay)} por ${unitLabel(priceUnit)}`,
         description: `As datas e a duração são combinadas com ${ownerName}.`,
       },
       {

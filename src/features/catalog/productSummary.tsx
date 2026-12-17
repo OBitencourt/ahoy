@@ -1,6 +1,8 @@
+import { unitLabel, amountLabel } from "@/src/utils/artifactDetails";
+import ListingActions from "./listingActions";
 import Image from "next/image";
-import type { ObjectListing } from "@/src/lib/objects";
-import type { User } from "@/src/lib/users";
+import type { ObjectListing } from "@/src/features/catalog/objects";
+import type { User } from "@/src/features/account/users";
 import FavoriteButton from "./favoriteButton";
 import ListingBadge from "./listingBadge";
 import OwnerCard from "./ownerCard";
@@ -9,24 +11,23 @@ import { getListingCopy } from "./listing-copy";
 export default function ProductSummary({
   object,
   owner,
+  viewer,
 }: {
   object: ObjectListing;
   owner: User;
+  viewer?: string;
 }) {
   const { type, title, category, state, city, pricePerDay, condition, saved } =
     object;
   const [ownerFirstName] = owner.name.split(" ");
-  const { requestLabel, availability, requestNote } = getListingCopy(
-    object,
-    ownerFirstName,
-  );
+  const { requestLabel, availability } = getListingCopy(object, ownerFirstName);
 
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-6">
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <ListingBadge type={type} />
-          <FavoriteButton saved={saved} />
+          <FavoriteButton id={object.id} saved={saved} />
         </div>
         <h1 className="text-[36px] font-bold leading-[44px] text-on-teal">
           {title}
@@ -42,7 +43,7 @@ export default function ProductSummary({
             alt=""
             className="shrink-0"
           />
-          {city}, Portugal
+          {city.includes(",") ? city : city + ", Portugal"}
         </p>
       </div>
 
@@ -50,14 +51,18 @@ export default function ProductSummary({
         {pricePerDay !== undefined ? (
           <p className="flex items-baseline gap-1.5">
             <span className="text-[32px] font-bold text-navy">
-              {pricePerDay} €
+              {amountLabel(pricePerDay)}
             </span>
-            <span className="text-base font-normal text-muted">/ dia</span>
+            <span className="text-base font-normal text-muted">
+              / {unitLabel(object.priceUnit)}
+            </span>
           </p>
         ) : (
           <p className="flex items-baseline gap-1.5">
             <span className="text-[32px] font-bold text-navy">Grátis</span>
-            <span className="text-base font-normal text-muted">{condition}</span>
+            <span className="text-base font-normal text-muted">
+              {condition}
+            </span>
           </p>
         )}
 
@@ -67,39 +72,19 @@ export default function ProductSummary({
               className="size-[7px] shrink-0 rounded-full bg-teal"
               aria-hidden="true"
             />
-            Disponível para pedidos
+            {object.status === "concluido"
+              ? "Partilha concluída"
+              : object.status === "indisponivel"
+                ? "Indisponível para pedidos"
+                : "Disponível para pedidos"}
           </p>
           <p className="text-sm font-normal leading-[22px] text-muted">
-            {availability}
+            {(!object.status || object.status === "ativo") && availability}
           </p>
         </div>
       </div>
 
-      <div className="flex flex-col gap-3">
-        <button
-          type="button"
-          className="flex h-12 w-full cursor-pointer items-center justify-center rounded-xl bg-teal px-5 text-sm font-bold text-on-teal transition-opacity hover:opacity-90"
-        >
-          {requestLabel}
-        </button>
-        <button
-          type="button"
-          className="flex h-12 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-line bg-white px-5 text-sm font-bold text-on-teal transition-colors hover:bg-sky"
-        >
-          <Image
-            src="/assets/message-circle.svg"
-            width={20}
-            height={20}
-            alt=""
-            className="shrink-0"
-          />
-          Enviar mensagem
-        </button>
-        <p className="text-center text-xs font-normal leading-5 text-muted">
-          {requestNote}
-        </p>
-      </div>
-
+      <ListingActions item={object} viewer={viewer} label={requestLabel} />
       <OwnerCard owner={owner} />
     </div>
   );
