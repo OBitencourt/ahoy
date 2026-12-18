@@ -1,10 +1,9 @@
 import { betterAuth } from "better-auth";
-import { MongoClient } from "mongodb";
+import { mongoClient } from "./mongodb.mjs";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { nextCookies } from "better-auth/next-js";
 
-const client = new MongoClient("mongodb://localhost:27017/ahoy");
-const db = client.db();
+const db = mongoClient.db();
 
 export const auth = betterAuth({
   emailAndPassword: {

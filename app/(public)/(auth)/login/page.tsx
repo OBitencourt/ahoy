@@ -56,7 +56,8 @@ function LoginForm() {
       return;
     }
 
-    router.push("/");
+    router.replace("/explorar");
+    router.refresh();
   }
 
   async function onGoogleSignIn() {
