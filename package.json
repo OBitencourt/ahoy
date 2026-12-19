@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --conditions=react-server scripts/test-sharing.mjs",
+    "seed": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/seed.mjs"
   },
   "dependencies": {
     "@better-auth/mongo-adapter": "^1.7.7",
