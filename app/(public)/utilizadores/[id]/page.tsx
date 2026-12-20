@@ -1,25 +1,29 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
-import ProfileHeader from "@/src/components/publicProfile/profileHeader";
-import ProfileObjects from "@/src/components/publicProfile/profileObjects";
-import ProfileStats from "@/src/components/publicProfile/profileStats";
-import { objects } from "@/src/lib/mocks/objects";
-import { getUserById, users } from "@/src/lib/mocks/users";
-
+import ProfileHeader from "@/src/features/account/profileHeader";
+import ProfileObjects from "@/src/features/account/profileObjects";
+import ProfileStats from "@/src/features/account/profileStats";
+import {
+  publicUser,
+  session,
+  profileFor,
+  communityIdentity,
+} from "@/src/server/store";
+import { artifactsByOwner } from "@/src/server/catalog";
 type PageProps = { params: Promise<{ id: string }> };
 
-export function generateStaticParams() {
-  return Object.keys(users).map((id) => ({ id }));
+export async function generateMetadata({
+  params,
+}: PageProps): Promise<Metadata> {
+  const user = await communityIdentity((await params).id);
+  return user
+    ? { title: user.name + " — Ahoy" }
+    : {
+        title: "Perfil indisponível — Ahoy",
+        robots: { index: false, follow: false },
+      };
 }
-
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
-  const { id } = await params;
-  const user = getUserById(id);
-
-  return { title: user ? `${user.name} — Ahoy` : "Perfil não encontrado — Ahoy" };
-}
-
 function ProfileSkeleton() {
   return (
     <div className="flex animate-pulse flex-col gap-10" aria-hidden="true">
@@ -37,19 +41,21 @@ function ProfileSkeleton() {
 }
 
 async function ProfileContent({ params }: PageProps) {
-  const { id } = await params;
-  const user = getUserById(id);
-
+  const [{ id }, sessionData] = await Promise.all([params, session()]);
+  const viewer = sessionData?.user.id;
+  const user = await publicUser(id, true);
   if (!user) notFound();
-
-  // Objetos publicados por este utilizador (ObjectListing.ownerId → User.id)
-  const userObjects = objects.filter(({ ownerId }) => ownerId === user.id);
+  const [userObjects, profile] = await Promise.all([
+    artifactsByOwner(id, viewer),
+    viewer ? profileFor(viewer) : null,
+  ]);
+  const following = profile?.following?.includes(id) ?? false;
   const firstName = user.name.split(" ")[0];
 
   return (
     <>
       <div className="flex flex-col gap-7">
-        <ProfileHeader user={user} />
+        <ProfileHeader user={user} viewer={viewer} following={following} />
         <ProfileStats user={user} publishedCount={userObjects.length} />
       </div>
 

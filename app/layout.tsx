@@ -1,3 +1,4 @@
+import { FeedProvider } from "@/src/features/sharing/notifications";
 import type { Metadata } from "next";
 import { Inter, Piazzolla, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
@@ -34,8 +35,10 @@ export default function RootLayout({
       className={`${piazzolla.variable} ${jakarta.variable} ${inter.variable}`}
     >
       <body>
-        <Navigation />
-        {children}
+        <FeedProvider>
+          <Navigation />
+          {children}
+        </FeedProvider>
       </body>
     </html>
   );

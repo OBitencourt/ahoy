@@ -1,28 +1,40 @@
+import { reserved, labels } from "@/src/features/sharing/flow";
 import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
-import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import MyObjects from "@/src/components/myObjects/myObjects";
-import { auth } from "@/src/lib/auth";
-import { getMyListings } from "@/src/lib/mocks/myListings";
+import MyObjects from "@/src/features/catalog/myObjects";
+import { requireUser } from "@/src/server/pages";
+import { listings } from "@/src/server/store";
 
 export const metadata: Metadata = {
   title: "Os meus artefactos — Ahoy",
 };
 
 async function MyObjectsContent() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const account = await requireUser();
 
-  if (!session) {
-    redirect("/login");
-  }
-
-  // MOCK: anúncios de exemplo até haver base de dados
-  return <MyObjects listings={getMyListings()} />;
+  const docs = await listings
+    .find({ "item.ownerId": account.id, deleted: false })
+    .sort({ created: -1 })
+    .toArray();
+  return (
+    <MyObjects
+      listings={docs.map((d) => {
+        const op = d.operations.find((o) => reserved.includes(o.status));
+        return {
+          active: op ? { id: op.id, label: labels[op.status] } : undefined,
+          handedTo: d.operations.find(
+            (o) => o.status === "concluido" && o.terms.type === "doacao",
+          )?.name,
+          object: d.item,
+          status: d.item.status || "ativo",
+          pendingRequests: d.operations.filter((o) => o.status === "pendente")
+            .length,
+        };
+      })}
+    />
+  );
 }
 
 export default function MyArtifactsPage() {
@@ -47,7 +59,9 @@ export default function MyArtifactsPage() {
         </Link>
       </div>
 
-      <Suspense fallback={<div className="h-96 animate-pulse rounded-2xl bg-sky" />}>
+      <Suspense
+        fallback={<div className="h-96 animate-pulse rounded-2xl bg-sky" />}
+      >
         <MyObjectsContent />
       </Suspense>
     </main>

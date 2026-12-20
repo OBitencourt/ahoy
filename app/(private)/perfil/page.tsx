@@ -1,34 +1,26 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import AccountSettings from "@/src/components/account/accountSettings";
-import { auth } from "@/src/lib/auth";
-import { getCurrentUser } from "@/src/lib/mocks/users";
+import AccountSettings from "@/src/features/account/accountSettings";
+import { notFound } from "next/navigation";
+import { requireUser } from "@/src/server/pages";
+import { publicUser, profileFor } from "@/src/server/store";
 
 export const metadata: Metadata = {
   title: "A minha conta — Ahoy",
 };
 
 async function AccountContent() {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const account = await requireUser();
 
-  if (!session) {
-    redirect("/login");
-  }
-
-  // MOCK: completa o perfil com os dados da sessão até haver base de dados
-  const mock = getCurrentUser();
-  const user = {
-    ...mock,
-    name: session.user.name || mock.name,
-    email: session.user.email || mock.email,
-    avatar: session.user.image || mock.avatar,
-  };
-
-  return <AccountSettings user={user} />;
+  const user = await publicUser(account.id);
+  if (!user) notFound();
+  const preferences = (await profileFor(user.id))?.preferences;
+  return (
+    <AccountSettings
+      user={{ ...user, email: account.email }}
+      preferences={preferences}
+    />
+  );
 }
 
 export default function AccountPage() {
@@ -43,7 +35,9 @@ export default function AccountPage() {
         </p>
       </div>
 
-      <Suspense fallback={<div className="h-96 animate-pulse rounded-xl bg-sky" />}>
+      <Suspense
+        fallback={<div className="h-96 animate-pulse rounded-xl bg-sky" />}
+      >
         <AccountContent />
       </Suspense>
     </main>

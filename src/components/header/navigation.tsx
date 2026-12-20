@@ -1,89 +1,82 @@
+import Menus from "./menus";
 import Image from "next/image";
+import MediaImage from "@/src/components/mediaImage";
 import Link from "next/link";
-import { headers } from "next/headers";
 import { Suspense } from "react";
-import { auth } from "@/src/lib/auth";
-import NavLinks from "@/src/components/header/navLinks";
-
-// Lê a sessão no servidor: foto de perfil (ex.: Google) ou "Entrar" se não houver sessão
+import { session, profileFor } from "@/src/server/store";
+import NavLinks from "./navLinks";
+import { SignOutButton } from "../logoutButton";
+import Notifications from "@/src/features/sharing/notifications";
 async function AccountArea() {
-  const session = await auth.api.getSession({ headers: await headers() });
-
-  if (!session) {
+  const viewer = await session();
+  if (!viewer)
     return (
-      <Link
-        href="/login"
-        className="flex h-11 items-center whitespace-nowrap rounded-xl border border-line bg-white px-5 text-sm font-bold text-on-teal transition-colors hover:bg-sky"
-      >
+      <Link className="secondary" href="/login">
         Entrar
       </Link>
     );
-  }
-
-  const { name, image } = session.user;
-  const initials = name
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase();
-
+  const profile = await profileFor(viewer.user.id);
+  const photo = profile?.avatar || viewer.user.image;
   return (
-    <Link
-      href="/perfil"
-      className="flex cursor-pointer items-center gap-2"
-      aria-label="Menu da conta"
-    >
-      {image ? (
-        <Image
-          src={image}
-          width={40}
-          height={40}
-          alt={`Fotografia de perfil de ${name}`}
-          className="size-10 rounded-full object-cover"
-        />
-      ) : (
-        <span
-          aria-hidden="true"
-          className="flex size-10 items-center justify-center rounded-full bg-sky text-sm font-bold text-navy"
-        >
-          {initials}
-        </span>
-      )}
-      <Image src="/assets/chevron-down.svg" width={16} height={16} alt="" />
-    </Link>
+    <>
+      <Notifications key={viewer.user.id} compact />
+      <details className="menu">
+        <summary aria-label="Menu da conta">
+          {photo ? (
+            <MediaImage
+              src={photo}
+              width={40}
+              height={40}
+              alt=""
+              className="size-10 rounded-full object-cover"
+            />
+          ) : (
+            <span className="avatar">
+              {(profile?.name || viewer.user.name).slice(0, 1)}
+            </span>
+          )}
+          <Image src="/assets/chevron-down.svg" width={16} height={16} alt="" />
+        </summary>
+        <div className="dropdown">
+          {[
+            ["/perfil", "A minha conta"],
+            ["/meus-artefactos", "Os meus artefactos"],
+            ["/favoritos", "Os meus favoritos"],
+            ["/partilhas", "As minhas partilhas"],
+            ["/grupos", "Os meus grupos"],
+            ["/utilizadores/" + viewer.user.id, "O meu perfil público"],
+          ].map(([href, label]) => (
+            <Link href={href} key={href}>
+              {label}
+            </Link>
+          ))}
+          <SignOutButton />
+        </div>
+      </details>
+    </>
   );
 }
-
 export default function Navigation() {
   return (
-    <header className="flex h-22 items-center justify-between border-b border-line bg-white px-6 xl:px-30">
-      <Link href="/" className="flex items-center gap-2.5" aria-label="Ahoy">
-        <Image
-          src="/assets/logo.svg"
-          width={54}
-          height={48}
-          alt=""
-          className="h-[47.83px] w-[53.85px] shrink-0"
-        />
-        <span className="font-brand text-[30px] font-extrabold text-navy">Ahoy</span>
-      </Link>
-
-      <NavLinks />
-
-      <div className="flex items-center gap-6">
-        <Link
-          href="/publicar"
-          className="flex h-11 items-center gap-2 whitespace-nowrap rounded-xl bg-teal px-5 text-sm font-bold text-on-teal"
-        >
-          <Image src="/assets/plus.svg" width={20} height={20} alt="" />
-          <span>Publicar</span>
+    <header className="top">
+      <div className="top-inner">
+        <Link href="/explorar" className="brand" aria-label="Ahoy">
+          <Image src="/assets/logo.svg" width={54} height={48} alt="" />
+          <span>Ahoy</span>
         </Link>
-
-        <Suspense fallback={<div className="size-10 animate-pulse rounded-full bg-sky" />}>
-          <AccountArea />
+        <Suspense fallback={<nav className="main-nav" />}>
+          <NavLinks />
+          <Menus />
         </Suspense>
+        <div className="nav-actions">
+          <Link href="/publicar" className="primary">
+            <Image src="/assets/plus.svg" width={18} height={18} alt="" />
+            Publicar
+          </Link>
+          <Suspense fallback={<span className="size-10" />}>
+            <AccountArea />
+          </Suspense>
+        </div>
       </div>
     </header>
   );
