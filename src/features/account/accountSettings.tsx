@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import Image from "next/image";
 import MediaImage from "@/src/components/mediaImage";
 import Link from "next/link";
@@ -33,7 +34,10 @@ export default function AccountSettings({
   preferences?: { requests: boolean; messages: boolean };
 }) {
   const { id: userId, name, username, avatar } = user;
-  const [section, setSection] = useState<SettingsSection>("personal");
+  const params = useSearchParams();
+  const [section, setSection] = useState<SettingsSection>(
+    params.get("section") === "security" ? "security" : "personal",
+  );
 
   return (
     <div className="flex flex-col gap-8 lg:flex-row lg:items-start lg:gap-16">

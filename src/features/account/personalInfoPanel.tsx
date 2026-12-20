@@ -29,6 +29,7 @@ export default function PersonalInfoPanel({
   const router = useRouter();
   const { name, username, email, location, bio, avatar } = user;
 
+  const [saveError, setSaveError] = useState<string>();
   const [status, setStatus] = useState<Status>(null);
   const [savedPhoto, setSavedPhoto] = useState<string>(avatar);
   const [photo, setPhoto] = useState<string>(avatar);
@@ -79,7 +80,8 @@ export default function PersonalInfoPanel({
       setSavedPhoto(photo);
       setPhotoFile(null);
       setStatus("success");
-    } catch {
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : undefined);
       setStatus("error");
     }
   }
@@ -247,7 +249,7 @@ export default function PersonalInfoPanel({
         </p>
       </div>
 
-      <StatusBanner status={status} />
+      <StatusBanner status={status} errorMessage={saveError} />
 
       <div className="flex justify-end gap-3 pt-2">
         <button

@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import { AwsClient } from "aws4fetch";
 import { Binary } from "mongodb";
 import { db, session, listings, visibleFilter, profiles } from "./store";
-import { requireThat } from "./errors";
+import { Problem, requireThat } from "./errors";
 
 const media = db.collection<{
   _id: string;
@@ -23,15 +24,92 @@ function storage() {
     "Configuração R2 incompleta.",
     503,
   );
+  requireThat(
+    /^[a-f0-9]{32}$/i.test(account.trim()) &&
+      /^[a-z0-9-]{3,63}$/.test(bucket.trim()),
+    "Configuração R2 inválida.",
+    503,
+  );
   return {
     client: new AwsClient({
-      accessKeyId,
-      secretAccessKey,
+      accessKeyId: accessKeyId.trim(),
+      secretAccessKey: secretAccessKey.trim(),
       region: "auto",
       service: "s3",
     }),
-    base: `https://${account}.r2.cloudflarestorage.com/${bucket}/`,
+    base: `https://${account.trim()}.r2.cloudflarestorage.com/${bucket.trim()}/`,
   };
+}
+async function transfer(
+  r2: NonNullable<ReturnType<typeof storage>>,
+  id: string,
+  file?: { bytes: Uint8Array<ArrayBuffer>; mime: string },
+) {
+  const method = file ? "PUT" : "GET";
+  const signal = AbortSignal.timeout(12000);
+  let status: number | undefined;
+  let stage = "sign";
+  try {
+    const body = file?.bytes;
+    const headers = new Headers();
+    if (file) {
+      headers.set("Content-Type", file.mime);
+      headers.set("If-None-Match", "*");
+      headers.set(
+        "x-amz-content-sha256",
+        createHash("sha256").update(file.bytes).digest("hex"),
+      );
+    }
+    // Sign once, then send the original bytes without aws4fetch's automatic retries.
+    const signed = await r2.client.sign(r2.base + encodeURIComponent(id), {
+      method,
+      headers,
+      body,
+    });
+    stage = "fetch";
+    const response = await fetch(signed.url, {
+      method,
+      headers: signed.headers,
+      body,
+      signal,
+      redirect: "error",
+      cache: "no-store",
+    });
+    status = response.status;
+    if (response.ok) return response;
+    stage = "response";
+    const code = (await response.text()).match(
+      /<Code>([A-Za-z][A-Za-z0-9_]{0,63})<\/Code>/,
+    )?.[1];
+    console.error("Ahoy R2", { method, status, code: code ?? "Unknown" });
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : null;
+    const code =
+      cause && typeof cause === "object" && "code" in cause
+        ? String(cause.code)
+        : "";
+    console.error("Ahoy R2", {
+      method,
+      stage,
+      status,
+      code: signal.aborted
+        ? "Timeout"
+        : /^(E[A-Z_]+|UND_ERR_[A-Z_]+)$/.test(code)
+          ? code
+          : "RequestFailed",
+    });
+    if (signal.aborted)
+      throw new Problem(
+        504,
+        "O armazenamento demorou demasiado a responder. Tenta novamente.",
+      );
+  }
+  throw new Problem(
+    502,
+    file
+      ? "Não foi possível enviar a fotografia para o armazenamento. Tenta novamente."
+      : "Fotografia indisponível.",
+  );
 }
 export async function upload(req: Request) {
   const viewer = await session();
@@ -41,7 +119,14 @@ export async function upload(req: Request) {
     "Fotografia demasiado grande.",
     413,
   );
-  const bytes = new Uint8Array(await req.arrayBuffer());
+  const bytes = new Uint8Array(
+    await req.arrayBuffer().catch(() => {
+      throw new Problem(
+        400,
+        "Envio interrompido. Volta a selecionar a fotografia.",
+      );
+    }),
+  );
   requireThat(
     bytes.length > 0 && bytes.length <= 10485760,
     "A fotografia deve ter até 10 MB.",
@@ -62,18 +147,7 @@ export async function upload(req: Request) {
   );
   const id = crypto.randomUUID(),
     r2 = storage();
-  if (r2)
-    requireThat(
-      (
-        await r2.client.fetch(r2.base + id, {
-          method: "PUT",
-          headers: { "Content-Type": mime },
-          body: bytes,
-        })
-      ).ok,
-      "Falha no envio para R2.",
-      502,
-    );
+  if (r2) await transfer(r2, id, { bytes, mime });
   await media.insertOne({
     _id: id,
     owner: viewer.user.id,
@@ -119,8 +193,7 @@ export async function download(id: string) {
   if (file.remote) {
     const r2 = storage();
     requireThat(r2, "Configura o armazenamento R2.", 503);
-    const res = await r2.client.fetch(r2.base + id);
-    requireThat(res.ok, "Fotografia indisponível.", 502);
+    const res = await transfer(r2, id);
     return new Response(res.body, { headers });
   }
   const stored = await media.findOne({ _id: id });
