@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { linkSocial, listAccounts } from "@/src/lib/auth-client";
+import { useSearchParams } from "next/navigation";
+import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { savePassword } from "@/src/features/account/account";
@@ -10,6 +12,76 @@ import { primaryButtonClassName, secondaryButtonClassName } from "./formStyles";
 import PasswordField from "./passwordField";
 import StatusBanner, { type Status } from "./statusBanner";
 
+function GoogleAccount() {
+  const params = useSearchParams();
+  const [state, setState] = useState<
+    "loading" | "linked" | "ready" | "failed" | "linking" | "error"
+  >("loading");
+  useEffect(() => {
+    let active = true;
+    listAccounts()
+      .then(({ data }) => {
+        if (active)
+          setState(
+            !data
+              ? "failed"
+              : data.some((a) => a.providerId === "google")
+                ? "linked"
+                : "ready",
+          );
+      })
+      .catch(() => {
+        if (active) setState("failed");
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  async function connect() {
+    setState("linking");
+    try {
+      const { error, data } = await linkSocial({
+        provider: "google",
+        callbackURL: "/perfil?section=security",
+        errorCallbackURL: "/perfil?section=security&google=failed",
+      });
+      if (error || !data?.url) setState("error");
+    } catch {
+      setState("error");
+    }
+  }
+  return (
+    <div className="flex flex-col items-start gap-2 text-sm" aria-live="polite">
+      <h3 className="font-bold text-on-teal">Conta Google</h3>
+      {state === "loading" ? (
+        "A verificar a associação…"
+      ) : state === "failed" ? (
+        "Não foi possível verificar a associação. Recarrega a página."
+      ) : state === "linked" ? (
+        "Conta Google associada."
+      ) : (
+        <>
+          {(state === "error" ||
+            (state === "ready" && params.get("google") === "failed")) && (
+            <p role="alert" className="text-danger">
+              Não foi possível associar a conta Google. Tenta novamente.
+            </p>
+          )}
+          <button
+            type="button"
+            className={secondaryButtonClassName}
+            disabled={state === "linking"}
+            onClick={connect}
+          >
+            {state === "linking"
+              ? "A abrir o Google…"
+              : "Associar conta Google"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 export default function SecurityPanel() {
   const [status, setStatus] = useState<Status>(null);
 
@@ -59,6 +131,7 @@ export default function SecurityPanel() {
         </p>
       </div>
 
+      <GoogleAccount />
       <div className="flex flex-col gap-6">
         <PasswordField
           id="currentPassword"

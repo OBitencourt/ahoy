@@ -2,7 +2,13 @@ import Image from "next/image";
 
 export type Status = "success" | "error" | null;
 
-export default function StatusBanner({ status }: { status: Status }) {
+export default function StatusBanner({
+  status,
+  errorMessage,
+}: {
+  status: Status;
+  errorMessage?: string;
+}) {
   if (status === "success") {
     return (
       <div
@@ -38,7 +44,7 @@ export default function StatusBanner({ status }: { status: Status }) {
         />
         <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm">
           <p className="font-bold text-danger">
-            Não foi possível guardar as alterações.
+            {errorMessage ?? "Não foi possível guardar as alterações."}
           </p>
           <p className="font-normal leading-[22px] text-ink">
             Os dados continuam aqui. Tenta novamente.
