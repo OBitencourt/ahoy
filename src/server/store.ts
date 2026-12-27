@@ -66,6 +66,12 @@ export type Operation = {
     type: ObjectListing["type"];
     amount?: number;
     unit?: ObjectListing["priceUnit"];
+    rental?: {
+      unitCents: number;
+      days: number;
+      units: number;
+      totalCents: number;
+    };
   };
   incidents: {
     resolvedAt?: string;

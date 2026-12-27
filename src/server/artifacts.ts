@@ -1,6 +1,7 @@
 import {
   categories,
   agreedDay,
+  rentalQuote,
   paymentAction,
   canContest,
   openDispute,
@@ -162,8 +163,15 @@ export async function requestArtifact(
   name: string,
   input: unknown,
 ) {
-  const { id, start, end } = z
-    .object({ id: z.string(), start: z.string(), end: z.string() })
+  const { id, start, end, rate } = z
+    .object({
+      id: z.string(),
+      start: z.string(),
+      end: z.string(),
+      rate: z
+        .object({ amount: z.number(), unit: z.enum(["dia", "semana", "mes"]) })
+        .optional(),
+    })
     .parse(input);
   const doc = await listings.findOne({
     ...(await visibleFilter(user)),
@@ -174,6 +182,20 @@ export async function requestArtifact(
   const now = iso(),
     item = doc.item;
   if (item.type !== "doacao") checkDates(start, end, now);
+  const unit =
+    item.type === "aluguer" ? (item.priceUnit ?? "dia") : item.priceUnit;
+  const rental =
+    item.type === "aluguer"
+      ? rentalQuote(item.pricePerDay, unit, start, end)
+      : undefined;
+  if (item.type === "aluguer") {
+    requireThat(
+      !rate || (rate.amount === item.pricePerDay && rate.unit === unit),
+      "O preço mudou. Atualiza a página e verifica o novo total.",
+      409,
+    );
+    requireThat(rental, "Não foi possível calcular o valor deste aluguer.");
+  }
   const op: Operation = {
     id: crypto.randomUUID(),
     audience: item.groupId ?? null,
@@ -192,7 +214,8 @@ export async function requestArtifact(
       condition: item.condition,
       type: item.type,
       amount: item.pricePerDay,
-      unit: item.priceUnit,
+      unit,
+      ...(rental && { rental }),
     },
   };
   const res = await listings.updateOne(
@@ -230,6 +253,7 @@ export async function changeOperation(user: string, input: unknown) {
     artifactRating,
     comment,
     confirmedDay,
+    totalCents,
   } = z
     .object({
       id: z.string(),
@@ -251,6 +275,7 @@ export async function changeOperation(user: string, input: unknown) {
         "confirmarPagamento",
       ]),
       confirmedDay: z.string().optional(),
+      totalCents: z.number().int().positive().optional(),
       category: z.enum(categories).default("Outro"),
       rating: z.number().int().min(1).max(5).optional(),
       artifactRating: z.number().int().min(1).max(5).optional(),
@@ -323,6 +348,10 @@ export async function changeOperation(user: string, input: unknown) {
       paymentAction(op, owner) === action,
       "Não podes registar este pagamento neste estado.",
       403,
+    );
+    requireThat(
+      totalCents === op.terms.rental?.totalCents,
+      "Confirma o valor integral acordado para este aluguer.",
     );
     const declared = action === "declararPagamento";
     if (!declared) resolve("Falta de pagamento");

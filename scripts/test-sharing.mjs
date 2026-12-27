@@ -58,8 +58,34 @@ try {
     await import("../src/server/artifacts.ts");
   const { history, notices } = await import("../src/server/community.ts");
   const { listings } = await import("../src/server/store.ts");
-  const { late, lisbonDay, paymentStatus } =
+  const { late, lisbonDay, paymentStatus, rentalQuote } =
     await import("../src/features/sharing/flow.ts");
+  for (const [amount, unit, end, days, units, totalCents] of [
+    [5, "dia", "2028-03-01", 1, 1, 500],
+    [5, "dia", "2028-03-03", 3, 3, 1500],
+    [20, "semana", "2028-03-07", 7, 1, 2000],
+    [20, "semana", "2028-03-10", 10, 2, 4000],
+    [60, "mes", "2028-03-30", 30, 1, 6000],
+    [60, "mes", "2028-03-31", 31, 2, 12000],
+    [0.1, "dia", "2028-03-03", 3, 3, 30],
+    [1.005, "dia", "2028-03-03", 3, 3, 303],
+    [9.99, "semana", "2028-03-08", 8, 2, 1998],
+  ]) {
+    assert.deepEqual(rentalQuote(amount, unit, "2028-03-01", end), {
+      unitCents: totalCents / units,
+      days,
+      units,
+      totalCents,
+    });
+  }
+  assert.equal(rentalQuote(1, "dia", "2028-02-28", "2028-03-01").days, 3);
+  assert.equal(rentalQuote(1, "dia", "2028-03-05", "2028-03-04"), undefined);
+  assert.equal(rentalQuote(1, "dia", "2028-02-30", "2028-03-04"), undefined);
+  assert.equal(
+    rentalQuote(Number.MAX_VALUE, "dia", "2028-03-01", "2028-03-01"),
+    undefined,
+  );
+  console.log("Tarifas, cêntimos e períodos inclusivos OK");
   const today = lisbonDay(new Date().toISOString());
   const exception = { confirmedDay: today, comment: "Ajuste combinado" };
   const unpaid = {
@@ -95,6 +121,9 @@ try {
     const state = async () => (await history("b", opId))[0];
     const available = async (status) =>
       assert.equal((await listings.findOne({ _id: id })).item.status, status);
+    const full = { totalCents: 1200 };
+    if (type !== "aluguer")
+      assert.equal((await state()).terms.rental, undefined);
     await assert.rejects(request("a"));
     await assert.rejects(request("b"));
     await assert.rejects(act("c", "aceitar"));
@@ -280,20 +309,43 @@ try {
       [4],
     );
     if (type === "aluguer") {
+      assert.deepEqual(row.terms.rental, {
+        unitCents: 1200,
+        days: 2,
+        units: 1,
+        totalCents: 1200,
+      });
       assert.equal(row.payment, "pendente");
       const reports = await Promise.allSettled([
         act("a", "problema", unpaid),
         act("a", "problema", unpaid),
       ]);
       assert.equal(reports.filter((r) => r.status === "fulfilled").length, 1);
-      await act("b", "declararPagamento");
+      await assert.rejects(act("b", "declararPagamento"), { status: 400 });
+      await assert.rejects(
+        act("b", "declararPagamento", { totalCents: 1199 }),
+        { status: 400 },
+      );
+      await act("b", "declararPagamento", full);
+      await assert.rejects(act("b", "declararPagamento", full));
       assert.equal((await state()).payment, "declarado");
       await assert.rejects(act("b", "declararPagamento"));
       await assert.rejects(act("b", "confirmarPagamento"));
       await assert.rejects(act("c", "confirmarPagamento"));
       await assert.rejects(act("a", "problema", unpaid));
-      await act("a", "confirmarPagamento");
-      await assert.rejects(act("a", "confirmarPagamento"));
+      await assert.rejects(
+        act("a", "confirmarPagamento", { totalCents: 1201 }),
+        { status: 400 },
+      );
+      const confirmations = await Promise.allSettled([
+        act("a", "confirmarPagamento", full),
+        act("a", "confirmarPagamento", full),
+      ]);
+      assert.equal(
+        confirmations.filter((r) => r.status === "fulfilled").length,
+        1,
+      );
+      await assert.rejects(act("a", "confirmarPagamento", full));
       const settled = await state();
       assert.equal(settled.status, "concluido");
       assert.equal(settled.payment, "confirmado");
@@ -324,9 +376,9 @@ try {
         .id;
       await act("a", "aceitar");
       await act("a", "entregar");
-      await act("b", "declararPagamento");
+      await act("b", "declararPagamento", full);
       const paymentResolved = await dispute(unpaid.category, "a", "b");
-      await act("a", "confirmarPagamento");
+      await act("a", "confirmarPagamento", full);
       await paymentResolved("pagamentoConfirmado");
       assert.equal((await state()).status, "entrega");
       await assert.rejects(act("a", "problema", unpaid));
@@ -350,11 +402,54 @@ try {
       assert.equal(early.terms.amount, 12);
       assert.equal(early.terms.unit, "mes");
       assert.equal(early.payment, "pendente");
+      assert.equal(early.terms.rental.totalCents, 1200);
       assert.equal(
         early.events.find((e) => e.status === "antecipacaoAceite").actor,
         "a",
       );
       await available("ativo");
+      await listings.updateOne(
+        { _id: id },
+        { $set: { "item.pricePerDay": 19.99, "item.priceUnit": "semana" } },
+      );
+      const dates = { id, start: "2099-01-01", end: "2099-01-10" };
+      await assert.rejects(
+        requestArtifact("b", "b", {
+          ...dates,
+          rate: { amount: 12, unit: "mes" },
+        }),
+        { status: 409 },
+      );
+      opId = (
+        await requestArtifact("b", "b", {
+          ...dates,
+          totalCents: 1,
+          rate: { amount: 19.99, unit: "semana" },
+        })
+      ).id;
+      await listings.updateOne(
+        { _id: id },
+        { $set: { "item.pricePerDay": 25, "item.priceUnit": "dia" } },
+      );
+      const snapshot = (await state()).terms;
+      assert.deepEqual(snapshot.rental, {
+        days: 10,
+        units: 2,
+        unitCents: 1999,
+        totalCents: 3998,
+      });
+      assert.equal(snapshot.amount, 19.99);
+      assert.equal(snapshot.unit, "semana");
+      await act("a", "aceitar");
+      await act("a", "entregar", exception);
+      await act("b", "declararPagamento", { totalCents: 3998 });
+      await act("a", "confirmarPagamento", { totalCents: 3998 });
+      await act("b", "receber", exception);
+      assert.equal((await state()).payment, "confirmado");
+      await assert.rejects(
+        act("a", "confirmarPagamento", { totalCents: 3998 }),
+      );
+      assert.deepEqual((await state()).terms, snapshot);
       const legacy = {
         ...row,
         id: crypto.randomUUID(),
@@ -362,12 +457,18 @@ try {
         incidents: [],
         events: [],
       };
+      delete legacy.terms.rental;
       delete legacy.payment;
       delete legacy.owner;
       delete legacy.listing;
       await listings.updateOne({ _id: id }, { $push: { operations: legacy } });
       opId = legacy.id;
+      assert.equal((await state()).terms.rental, undefined);
       assert.equal(paymentStatus(await state()), "semRegisto");
+      assert.equal(
+        paymentStatus({ ...legacy, payment: "confirmado" }),
+        "confirmado",
+      );
       await assert.rejects(act("a", "problema", unpaid));
       await assert.rejects(act("b", "declararPagamento"));
     }

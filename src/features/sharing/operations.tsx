@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { priceLabel } from "@/src/utils/artifactDetails";
+import { amountLabel, priceLabel } from "@/src/utils/artifactDetails";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/src/lib/client";
@@ -12,6 +12,7 @@ import {
   agreedDay,
   lisbonDay,
   paymentLabels,
+  rentalDuration,
   paymentStatus,
   paymentAction,
   canContest,
@@ -29,6 +30,18 @@ import {
 type Row = Awaited<ReturnType<typeof sharingRows>>[number];
 const date = (v: string) =>
   new Date(v).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" });
+function rentalTotal(terms: Row["terms"]) {
+  return terms.rental
+    ? "Total: " + amountLabel(terms.rental.totalCents / 100)
+    : "Valor total não registado";
+}
+function rate(terms: Row["terms"]) {
+  if (terms.type !== "aluguer") return "Grátis";
+  if (terms.amount == null) return "Preço não registado";
+  return terms.unit
+    ? priceLabel(terms.amount, terms.unit)
+    : amountLabel(terms.amount);
+}
 const eventLabels = {
   ...labels,
   pendente: "Pedido criado",
@@ -163,9 +176,11 @@ function Summary({
         <p>
           {!detail &&
             (o.owner === user ? "De " + o.name : "Para " + o.ownerName) + " · "}
-          {listingLabels[o.terms.type]} ·{" "}
-          {priceLabel(o.terms.amount, o.terms.unit)}
+          {listingLabels[o.terms.type]} · {rate(o.terms)}
         </p>
+        {o.terms.type === "aluguer" && (
+          <strong className="text-navy">{rentalTotal(o.terms)}</strong>
+        )}
         <p className="text-muted">
           {o.terms.condition}{" "}
           {!detail && o.start && o.terms.type !== "doacao"
@@ -715,7 +730,16 @@ export function Detail({ o, user }: { o: Row; user: string }) {
                         {payment ? paymentLabels[payment] : "Após a entrega"}
                       </span>
                     </div>
-                    <strong>{priceLabel(o.terms.amount, o.terms.unit)}</strong>
+                    <div className="grid gap-1">
+                      <strong className="text-xl text-navy">
+                        {rentalTotal(o.terms)}
+                      </strong>
+                      <p className="text-sm text-muted">
+                        {rate(o.terms)}
+                        {o.terms.rental &&
+                          " · " + rentalDuration(o.terms.rental)}
+                      </p>
+                    </div>
                     <p className="text-sm text-muted">
                       Pagamento direto entre os participantes.
                     </p>
@@ -726,11 +750,19 @@ export function Detail({ o, user }: { o: Row; user: string }) {
                       <button
                         disabled={busy}
                         className="primary"
-                        onClick={() => act(o, pay)}
+                        onClick={() =>
+                          act(o, pay, {
+                            totalCents: o.terms.rental?.totalCents,
+                          })
+                        }
                       >
-                        {owner
-                          ? "Confirmar recebimento"
-                          : "Declarar que efetuei o pagamento"}
+                        {o.terms.rental
+                          ? owner
+                            ? "Confirmar recebimento integral"
+                            : "Declarar pagamento integral"
+                          : owner
+                            ? "Confirmar recebimento"
+                            : "Declarar que efetuei o pagamento"}
                       </button>
                     )}
                   </section>

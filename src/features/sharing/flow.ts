@@ -1,5 +1,43 @@
 import type { Operation } from "@/src/server/store";
 
+export function rentalQuote(
+  amount: number | undefined,
+  unit: Operation["terms"]["unit"] = "dia",
+  start: string,
+  end: string,
+) {
+  if (!amount || !Number.isFinite(amount) || amount <= 0) return;
+  // Calendar days in UTC avoid 23/25-hour intervals at Lisbon clock changes.
+  const from = Date.parse(start + "T00:00:00Z");
+  const to = Date.parse(end + "T00:00:00Z");
+  if (
+    !Number.isFinite(from) ||
+    !Number.isFinite(to) ||
+    to < from ||
+    new Date(from).toISOString().slice(0, 10) !== start ||
+    new Date(to).toISOString().slice(0, 10) !== end
+  )
+    return;
+  const days = (to - from) / 86400000 + 1;
+  const units = Math.ceil(days / { dia: 1, semana: 7, mes: 30 }[unit]);
+  // Shift the decimal point before rounding (e.g. 1.005 € becomes 101 cents).
+  const unitCents = Math.round(Number(amount + "e2"));
+  const totalCents = unitCents * units;
+  if (!Number.isSafeInteger(totalCents) || totalCents <= 0) return;
+  return { unitCents, days, units, totalCents };
+}
+
+export function rentalDuration({
+  days,
+  units,
+}: NonNullable<Operation["terms"]["rental"]>) {
+  return (
+    (days === 1 ? "1 dia" : days + " dias") +
+    " · " +
+    (units === 1 ? "1 unidade cobrada" : units + " unidades cobradas")
+  );
+}
+
 export const labels = {
   pendente: "Pendente",
   aceite: "Aceite · a aguardar entrega",
