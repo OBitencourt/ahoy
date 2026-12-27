@@ -48,6 +48,9 @@ export type Operation = {
       | "recebido"
       | "devolvido"
       | "avaliacao"
+      | "antecipacaoPedida"
+      | "antecipacaoAceite"
+      | "antecipacaoRecusada"
       | "pagamentoDeclarado"
       | "pagamentoConfirmado"
       | "incidente";
@@ -64,7 +67,13 @@ export type Operation = {
     amount?: number;
     unit?: ObjectListing["priceUnit"];
   };
-  incidents: { category?: string; author: string; text: string; at: string }[];
+  incidents: {
+    resolvedAt?: string;
+    category?: string;
+    author: string;
+    text: string;
+    at: string;
+  }[];
 };
 export type ListingDoc = {
   _id: string;

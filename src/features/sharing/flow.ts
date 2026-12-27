@@ -13,6 +13,9 @@ export const labels = {
   devolvido: "Devolução confirmada",
   avaliacao: "Avaliação enviada",
   incidente: "Problema comunicado",
+  antecipacaoPedida: "Devolução antecipada solicitada",
+  antecipacaoAceite: "Devolução antecipada autorizada",
+  antecipacaoRecusada: "Antecipação recusada",
   pagamentoDeclarado: "Pagamento declarado pelo solicitante",
   pagamentoConfirmado: "Recebimento confirmado pelo proprietário",
 };
@@ -30,6 +33,8 @@ export const categories = [
   "Não devolução",
   "Entrega",
   "Devolução",
+  "Entrega contestada",
+  "Devolução contestada",
   "Falta de pagamento",
   "Outro",
 ] as const;
@@ -40,9 +45,27 @@ export const reserved: Operation["status"][] = [
   "devolucao",
 ];
 export const locked = [...reserved, "pendente" as const];
+export function earlyReturn(o: Operation, today: string) {
+  if (
+    o.terms.type !== "aluguer" ||
+    o.status !== "curso" ||
+    !o.end ||
+    today >= o.end
+  )
+    return;
+  return (
+    o.events?.findLast(
+      (e) =>
+        e.status === "antecipacaoPedida" ||
+        e.status === "antecipacaoAceite" ||
+        e.status === "antecipacaoRecusada",
+    )?.status ?? "disponivel"
+  );
+}
 export function transitions(
   o: Operation,
   owner: boolean,
+  today: string,
 ): Partial<Record<keyof typeof steps, Operation["status"]>> {
   const gift = o.terms.type === "doacao";
   switch (o.status) {
@@ -56,8 +79,12 @@ export function transitions(
         : { cancelar: "cancelado" };
     case "entrega":
       return owner ? {} : { receber: gift ? "concluido" : "curso" };
-    case "curso":
-      return !gift && !owner ? { devolver: "devolucao" } : {};
+    case "curso": {
+      const early = earlyReturn(o, today);
+      return !gift && !owner && (!early || early === "antecipacaoAceite")
+        ? { devolver: "devolucao" }
+        : {};
+    }
     case "devolucao":
       return !gift && owner ? { confirmar: "concluido" } : {};
     default:
@@ -95,7 +122,21 @@ export function paymentAction(o: Operation, owner: boolean) {
   if (owner && state === "declarado") return "confirmarPagamento";
 }
 
-export function canReportNonpayment(o: Operation, owner: boolean) {
+export const disputes = {
+  "Entrega contestada": "Não recebi o artefacto",
+  "Devolução contestada": "Não recebi a devolução",
+  "Falta de pagamento": "Comunicar falta de pagamento",
+};
+export type Dispute = keyof typeof disputes;
+export function openDispute(o: Operation, category: Dispute) {
+  return o.incidents.find((i) => i.category === category && !i.resolvedAt);
+}
+export function canContest(o: Operation, owner: boolean, category: Dispute) {
+  if (openDispute(o, category)) return false;
+  if (category === "Entrega contestada")
+    return !owner && o.status === "entrega";
+  if (category === "Devolução contestada")
+    return owner && o.status === "devolucao" && o.terms.type !== "doacao";
   const state = paymentStatus(o);
   return (
     owner &&
@@ -107,7 +148,8 @@ export function canReportNonpayment(o: Operation, owner: boolean) {
 export function late(o: Operation, now: string) {
   return (
     o.terms.type !== "doacao" &&
-    o.status === "curso" &&
+    (o.status === "curso" ||
+      (o.status === "devolucao" && !!openDispute(o, "Devolução contestada"))) &&
     !!o.end &&
     o.end < lisbonDay(now)
   );

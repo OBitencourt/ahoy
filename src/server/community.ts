@@ -1,4 +1,11 @@
-import { labels, late, locked } from "../features/sharing/flow";
+import {
+  labels,
+  late,
+  locked,
+  lisbonDay,
+  openDispute,
+  disputes,
+} from "../features/sharing/flow";
 import { z } from "zod";
 import { MongoServerError } from "mongodb";
 import { createHash } from "node:crypto";
@@ -595,13 +602,20 @@ export async function sharingRows(user: string, id?: string) {
             members: { $all: [o.owner, o.borrower], $size: 2 },
           })
         : null;
+      const [owner, borrower] = await Promise.all([
+        communityIdentity(o.owner),
+        communityIdentity(o.borrower),
+      ]);
       return {
         ...o,
+        today: lisbonDay(now),
+        ownerAvatar: owner?.avatar,
+        borrowerAvatar: borrower?.avatar,
         photo: photos.get(o.listing),
         thread: thread?._id,
         overdue: late(o, now),
-        ownerName: (await communityIdentity(o.owner))?.name || "Proprietário",
-        name: (await communityIdentity(o.borrower))?.name || o.name,
+        ownerName: owner?.name || "Proprietário",
+        name: borrower?.name || o.name,
       };
     }),
   );
@@ -650,23 +664,32 @@ export async function notices(user: string) {
           event.status === "devolvido"
         )
           return;
+        const category =
+          event.status === "incidente"
+            ? o.incidents.find(
+                (i) => i.at === event.at && i.author === event.actor,
+              )?.category
+            : undefined;
         all.push({
           id: "op:" + o.id + ":" + event.status + ":" + event.at + ":" + i,
           kind: event.status,
           text:
             o.terms.title +
             " · " +
-            (event.status === "concluido" &&
-            events[i - 1]?.at === event.at &&
-            ["recebido", "devolvido"].includes(events[i - 1].status)
-              ? labels[events[i - 1].status] + " · Partilha concluída"
-              : noticeLabels[event.status]),
+            (category && Object.hasOwn(disputes, category)
+              ? category
+              : event.status === "concluido" &&
+                  events[i - 1]?.at === event.at &&
+                  ["recebido", "devolvido"].includes(events[i - 1].status)
+                ? labels[events[i - 1].status] + " · Partilha concluída"
+                : noticeLabels[event.status]),
           href,
           at: event.at,
         });
       });
     }
     if (late(o, now)) {
+      const dispute = openDispute(o, "Devolução contestada");
       const midnight = new Date(o.end + "T00:00:00Z");
       midnight.setUTCDate(midnight.getUTCDate() + 1);
       const hour = Number(
@@ -680,12 +703,13 @@ export async function notices(user: string) {
       );
       midnight.setUTCHours(-hour);
       all.push({
-        id: "atraso" + o.id,
+        id: "atraso" + o.id + (dispute ? ":" + dispute.at : ""),
         kind: "atraso",
         text: "Devolução em atraso · " + o.terms.title,
         href,
         at: [
           midnight.toISOString(),
+          dispute?.at ?? "",
           o.events?.find((e) => e.status === "curso")?.at || "",
         ]
           .sort()

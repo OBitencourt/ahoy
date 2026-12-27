@@ -173,11 +173,65 @@ try {
     await assert.rejects(act("b", "cancelar", { comment: "x" }));
     await assert.rejects(act("a", "avaliar", { rating: 4 }));
     await act("b", "problema", { category: "Entrega", comment: "teste" });
+    const dispute = async (category, author, recipient) => {
+      const data = { category, comment: "Ainda não recebi" };
+      await assert.rejects(act(recipient, "problema", data));
+      await assert.rejects(act("c", "problema", data));
+      await assert.rejects(act(author, "problema", { ...data, comment: "  " }));
+      const attempts = await Promise.allSettled([
+        act(author, "problema", data),
+        act(author, "problema", data),
+      ]);
+      assert.equal(attempts.filter((x) => x.status === "fulfilled").length, 1);
+      await assert.rejects(act(author, "problema", data));
+      const incident = (await state()).incidents.find(
+        (i) => i.category === category,
+      );
+      assert.equal(incident.author, author);
+      assert.equal(incident.resolvedAt, undefined);
+      assert(
+        (await notices(recipient)).items.some(
+          (n) =>
+            n.href === "/partilhas/" + opId &&
+            n.text.includes(category) &&
+            n.at === incident.at,
+        ),
+      );
+      return async (event) => {
+        const current = await state();
+        assert.equal(
+          current.incidents.find((i) => i.category === category).resolvedAt,
+          current.events.find((e) => e.status === event).at,
+        );
+      };
+    };
+    await assert.rejects(act("b", "pedirAntecipacao"));
+    const deliveryResolved = await dispute("Entrega contestada", "b", "a");
+    await available("indisponivel");
     await dated("b", "receber", "recebido");
+    await deliveryResolved("recebido");
+    await assert.rejects(
+      act("b", "problema", {
+        category: "Entrega contestada",
+        comment: "Teste",
+      }),
+    );
     await assert.rejects(act("b", "receber"));
     if (type !== "doacao") {
       assert(late(await state(), "2099-01-03T00:00:00Z"));
       await assert.rejects(act("a", "devolver"));
+      if (type === "aluguer") {
+        await assert.rejects(act("b", "devolver", exception));
+        await assert.rejects(act("a", "pedirAntecipacao"));
+        await assert.rejects(act("a", "aceitarAntecipacao"));
+        await act("b", "pedirAntecipacao");
+        await assert.rejects(act("b", "pedirAntecipacao"));
+        await assert.rejects(act("b", "aceitarAntecipacao"));
+        await assert.rejects(act("b", "devolver", exception));
+        await act("a", "recusarAntecipacao");
+        await assert.rejects(act("b", "devolver", exception));
+        await act("b", "pedirAntecipacao");
+      } else await assert.rejects(act("b", "pedirAntecipacao"));
       await listings.updateOne(
         { _id: id, "operations.id": opId },
         { $set: { "operations.$.end": "2020-06-01" } },
@@ -188,9 +242,23 @@ try {
             (n) => n.id === "atraso" + opId,
           ),
         );
+      await assert.rejects(act("a", "aceitarAntecipacao"));
       await dated("b", "devolver", "devolucao");
+      assert(!late(await state(), new Date().toISOString()));
+      const returnResolved = await dispute("Devolução contestada", "a", "b");
+      assert.equal((await state()).status, "devolucao");
+      await available("indisponivel");
+      assert(late(await state(), new Date().toISOString()));
+      for (const participant of ["a", "b"])
+        assert(
+          (await notices(participant)).items.some(
+            (n) => n.kind === "atraso" && n.href === "/partilhas/" + opId,
+          ),
+        );
       await assert.rejects(act("b", "confirmar"));
       await dated("a", "confirmar", "devolvido");
+      await returnResolved("devolvido");
+      assert(!late(await state(), new Date().toISOString()));
       await available("ativo");
     } else await available("concluido");
     await assert.rejects(act("b", "devolver"));
@@ -201,7 +269,7 @@ try {
     const row = await state();
     assert.equal(row.status, "concluido");
     assert.equal(row.reviews.length, 2);
-    assert.equal(row.incidents.length, 1);
+    assert.equal(row.incidents.length, type === "doacao" ? 2 : 3);
     assert(
       (await notices("a")).items.some((n) => n.href === "/partilhas/" + opId),
     );
@@ -229,6 +297,10 @@ try {
       const settled = await state();
       assert.equal(settled.status, "concluido");
       assert.equal(settled.payment, "confirmado");
+      assert(
+        settled.incidents.find((i) => i.category === unpaid.category)
+          .resolvedAt,
+      );
       assert.equal(
         settled.incidents.filter((i) => i.category === unpaid.category).length,
         1,
@@ -253,13 +325,36 @@ try {
       await act("a", "aceitar");
       await act("a", "entregar");
       await act("b", "declararPagamento");
+      const paymentResolved = await dispute(unpaid.category, "a", "b");
       await act("a", "confirmarPagamento");
+      await paymentResolved("pagamentoConfirmado");
       assert.equal((await state()).status, "entrega");
       await assert.rejects(act("a", "problema", unpaid));
       await act("b", "receber");
       await act("b", "devolver");
       await act("a", "confirmar");
       assert.equal((await state()).payment, "confirmado");
+      opId = await request("b");
+      await act("a", "aceitar");
+      await act("a", "entregar", exception);
+      await act("b", "receber", exception);
+      await act("b", "pedirAntecipacao");
+      await act("a", "aceitarAntecipacao");
+      await assert.rejects(act("a", "aceitarAntecipacao"));
+      await assert.rejects(act("b", "devolver"));
+      await act("b", "devolver", exception);
+      assert(!late(await state(), "2099-01-03T00:00:00Z"));
+      await act("a", "confirmar", exception);
+      const early = await state();
+      assert.equal(early.end, "2099-01-02");
+      assert.equal(early.terms.amount, 12);
+      assert.equal(early.terms.unit, "mes");
+      assert.equal(early.payment, "pendente");
+      assert.equal(
+        early.events.find((e) => e.status === "antecipacaoAceite").actor,
+        "a",
+      );
+      await available("ativo");
       const legacy = {
         ...row,
         id: crypto.randomUUID(),

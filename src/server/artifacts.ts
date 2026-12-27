@@ -2,7 +2,10 @@ import {
   categories,
   agreedDay,
   paymentAction,
-  canReportNonpayment,
+  canContest,
+  openDispute,
+  earlyReturn,
+  type Dispute,
   locked,
   lisbonDay,
   reserved,
@@ -241,6 +244,9 @@ export async function changeOperation(user: string, input: unknown) {
         "confirmar",
         "avaliar",
         "problema",
+        "pedirAntecipacao",
+        "aceitarAntecipacao",
+        "recusarAntecipacao",
         "declararPagamento",
         "confirmarPagamento",
       ]),
@@ -277,14 +283,49 @@ export async function changeOperation(user: string, input: unknown) {
       ...(reason && { reason }),
     });
   }
+  const resolve = (category: Dispute) => {
+    const incident = openDispute(target, category);
+    if (incident) incident.resolvedAt = now;
+  };
+  const today = lisbonDay(now);
   let availability = doc.item.status ?? "ativo";
-  if (action === "declararPagamento" || action === "confirmarPagamento") {
+  if (
+    action === "pedirAntecipacao" ||
+    action === "aceitarAntecipacao" ||
+    action === "recusarAntecipacao"
+  ) {
+    const early = earlyReturn(op, today);
+    if (action === "pedirAntecipacao") {
+      requireThat(
+        !owner && (early === "disponivel" || early === "antecipacaoRecusada"),
+        "Não podes pedir a antecipação neste estado.",
+        403,
+      );
+      record(target, "antecipacaoPedida");
+    } else {
+      requireThat(
+        owner && early === "antecipacaoPedida",
+        "Não há um pedido de antecipação disponível.",
+        403,
+      );
+      record(
+        target,
+        action === "aceitarAntecipacao"
+          ? "antecipacaoAceite"
+          : "antecipacaoRecusada",
+      );
+    }
+  } else if (
+    action === "declararPagamento" ||
+    action === "confirmarPagamento"
+  ) {
     requireThat(
       paymentAction(op, owner) === action,
       "Não podes registar este pagamento neste estado.",
       403,
     );
     const declared = action === "declararPagamento";
+    if (!declared) resolve("Falta de pagamento");
     target.payment = declared ? "declarado" : "confirmado";
     record(target, declared ? "pagamentoDeclarado" : "pagamentoConfirmado");
   } else if (action === "avaliar") {
@@ -312,16 +353,24 @@ export async function changeOperation(user: string, input: unknown) {
         !["Não devolução", "Devolução"].includes(category),
       "Categoria inválida para doações.",
     );
-    if (category === "Falta de pagamento")
+    const contested =
+      category === "Entrega contestada" ||
+      category === "Devolução contestada" ||
+      category === "Falta de pagamento";
+    if (contested)
       requireThat(
-        canReportNonpayment(op, owner),
-        "Não podes comunicar falta de pagamento nesta partilha.",
+        canContest(op, owner, category),
+        "Esta contestação já existe ou não está disponível nesta etapa.",
         403,
       );
     target.incidents.push({ author: user, text: comment, category, at: now });
-    record(target, "incidente");
+    record(
+      target,
+      "incidente",
+      contested ? category + " · " + comment : undefined,
+    );
   } else {
-    const next = transitions(op, owner)[action];
+    const next = transitions(op, owner, today)[action];
     requireThat(
       next &&
         (!doc.deleted || (!!doc.item.groupId && reserved.includes(op.status))),
@@ -361,7 +410,6 @@ export async function changeOperation(user: string, input: unknown) {
             : "ativo";
     }
     const agreed = agreedDay(op, action);
-    const today = lisbonDay(now);
     const outside = agreed && agreed !== today;
     if (outside)
       requireThat(
@@ -372,6 +420,8 @@ export async function changeOperation(user: string, input: unknown) {
     // Include rentals already in progress when this field was introduced.
     if (op.terms.type === "aluguer" && agreed !== undefined)
       target.payment ??= "pendente";
+    if (action === "receber") resolve("Entrega contestada");
+    if (action === "confirmar") resolve("Devolução contestada");
     target.status = next;
     if (action === "receber") record(target, "recebido", reason);
     if (action === "confirmar") record(target, "devolvido", reason);

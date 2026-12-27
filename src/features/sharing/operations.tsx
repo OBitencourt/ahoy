@@ -14,7 +14,11 @@ import {
   paymentLabels,
   paymentStatus,
   paymentAction,
-  canReportNonpayment,
+  canContest,
+  openDispute,
+  disputes,
+  type Dispute,
+  earlyReturn,
   labels,
   reserved,
   transitions,
@@ -32,17 +36,107 @@ const eventLabels = {
   devolucao: "Devolução registada",
   curso: "Início da partilha",
 };
-const nextStep = {
-  pendente: "O proprietário deve aceitar ou recusar o pedido.",
-  aceite: "O proprietário deve registar a entrega.",
-  entrega: "O solicitante deve confirmar a receção.",
-  curso: "O solicitante deve registar a devolução.",
-  devolucao: "O proprietário deve confirmar a devolução.",
-  concluido: "Cada participante pode avaliar a partilha uma vez.",
-  cancelado: "Pedido encerrado por cancelamento.",
-  recusado: "Pedido encerrado pelo proprietário.",
-};
-function Summary({ o, user }: { o: Row; user: string }) {
+const statuses = [
+  "pendente",
+  "aceite",
+  "entrega",
+  "curso",
+  "devolucao",
+  "concluido",
+  "cancelado",
+  "recusado",
+] as const;
+function Icon({ name }: { name: string }) {
+  return (
+    <MediaImage
+      src={"/assets/" + name + ".svg"}
+      width={20}
+      height={20}
+      className="shrink-0"
+      alt=""
+    />
+  );
+}
+function Progress({ o }: { o: Row }) {
+  if (o.status === "recusado" || o.status === "cancelado") return null;
+  const gift = o.terms.type === "doacao";
+  const stages = gift
+    ? ["Pedido", "Entrega", "Conclusão"]
+    : ["Pedido", "Entrega", "Em curso", "Devolução", "Conclusão"];
+  const current = {
+    pendente: 0,
+    aceite: 1,
+    entrega: 1,
+    curso: 2,
+    devolucao: 3,
+    concluido: stages.length - 1,
+  }[o.status];
+  return (
+    <ol aria-label="Progresso da partilha" className="flex gap-1.5 sm:gap-3">
+      {stages.map((title, i) => (
+        <li
+          key={title}
+          aria-current={i === current ? "step" : undefined}
+          className={
+            "flex-1 text-center text-[10px] sm:text-sm " +
+            (i === current ? "font-bold text-navy" : "text-muted")
+          }
+        >
+          <span
+            className={
+              "block h-1.5 mb-2 rounded-full " +
+              (i < current || o.status === "concluido"
+                ? "bg-teal"
+                : i === current
+                  ? "bg-navy"
+                  : "bg-line")
+            }
+          />
+          {title}
+        </li>
+      ))}
+    </ol>
+  );
+}
+function Period({ o }: { o: Row }) {
+  if (o.terms.type === "doacao" || !o.start || !o.end) return null;
+  const days = (Date.parse(o.end) - Date.parse(o.today)) / 86400000;
+  return (
+    <div className="rounded-xl bg-sky px-4 py-3 grid gap-1 text-sm">
+      <span className="flex items-center gap-2 font-semibold text-navy">
+        <Icon name="calendar-days" />
+        Período acordado
+      </span>
+      <span>
+        {date(o.start)} – {date(o.end)}
+      </span>
+      {reserved.includes(o.status) &&
+        (o.overdue ? (
+          <strong className="text-danger">Prazo ultrapassado</strong>
+        ) : (
+          o.status !== "devolucao" &&
+          days >= 0 && (
+            <strong>
+              {days === 0
+                ? "Termina hoje"
+                : days === 1
+                  ? "Falta 1 dia"
+                  : "Faltam " + days + " dias"}
+            </strong>
+          )
+        ))}
+    </div>
+  );
+}
+function Summary({
+  o,
+  user,
+  detail = false,
+}: {
+  o: Row;
+  user: string;
+  detail?: boolean;
+}) {
   const payment = paymentStatus(o);
   return (
     <div className="flex items-start gap-4 min-w-0 flex-1">
@@ -58,20 +152,23 @@ function Summary({ o, user }: { o: Row; user: string }) {
       <div className="grid gap-1 text-sm wrap-anywhere">
         <div className="flex flex-wrap gap-2">
           <span className="badge">{labels[o.status]}</span>
-          {payment && <span className="badge">{paymentLabels[payment]}</span>}
+          {!detail && payment && (
+            <span className="badge">{paymentLabels[payment]}</span>
+          )}
           {o.overdue && (
             <strong className="text-danger">Devolução em atraso</strong>
           )}
         </div>
         <h2>{o.terms.title}</h2>
         <p>
-          {o.owner === user ? "De " + o.name : "Para " + o.ownerName} ·{" "}
+          {!detail &&
+            (o.owner === user ? "De " + o.name : "Para " + o.ownerName) + " · "}
           {listingLabels[o.terms.type]} ·{" "}
           {priceLabel(o.terms.amount, o.terms.unit)}
         </p>
         <p className="text-muted">
           {o.terms.condition}{" "}
-          {o.start && o.terms.type !== "doacao"
+          {!detail && o.start && o.terms.type !== "doacao"
             ? date(o.start) + " – " + date(o.end)
             : "Pedido a " + date(o.created)}
         </p>
@@ -142,9 +239,9 @@ export default function Operations({
           onChange={(e) => setStatus(e.target.value)}
         >
           <option value="">Todos os estados</option>
-          {Object.keys(nextStep).map((k) => (
+          {statuses.map((k) => (
             <option key={k} value={k}>
-              {labels[k as Row["status"]]}
+              {labels[k]}
             </option>
           ))}
         </select>
@@ -190,7 +287,12 @@ export default function Operations({
 export function Detail({ o, user }: { o: Row; user: string }) {
   const owner = o.owner === user,
     other = owner ? o.borrower : o.owner;
-  const actions = transitions(o, owner);
+  const actions = transitions(o, owner, o.today);
+  const closed = o.status === "cancelado" || o.status === "recusado";
+  const early = earlyReturn(o, o.today);
+  const gift = o.terms.type === "doacao";
+  const [contest, setContest] = useState<Dispute>();
+  const report = useRef<HTMLDialogElement>(null);
   const payment = paymentStatus(o);
   const pay = paymentAction(o, owner);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -230,6 +332,74 @@ export function Detail({ o, user }: { o: Row; user: string }) {
   }
 
   const [success, setSuccess] = useState("");
+  function dispute(category: Dispute) {
+    const incident = openDispute(o, category);
+    if (
+      incident &&
+      !(category === "Falta de pagamento" && payment === "confirmado")
+    )
+      return (
+        <div className="rounded-xl bg-danger-soft text-danger text-sm p-3">
+          <strong>{category}</strong>
+          <p>{incident.text}</p>
+        </div>
+      );
+    return (
+      canContest(o, owner, category) && (
+        <button
+          className="secondary text-danger!"
+          disabled={busy}
+          onClick={() => {
+            setContest(category);
+            report.current?.showModal();
+          }}
+        >
+          {disputes[category]}
+        </button>
+      )
+    );
+  }
+  function step(key: keyof typeof steps) {
+    return (
+      actions[key] && (
+        <button
+          disabled={busy}
+          className={key === "recusar" ? "secondary" : "primary"}
+          onClick={() => startAction(key)}
+        >
+          {steps[key]}
+        </button>
+      )
+    );
+  }
+  function stamp(status: keyof typeof labels, title: string) {
+    const event = o.events?.find((e) => e.status === status);
+    if (!event) return null;
+    const agreed =
+      status === "entrega"
+        ? o.start
+        : status === "devolucao"
+          ? o.end
+          : undefined;
+    const day = lisbonDay(event.at);
+    return (
+      <p className="text-sm text-muted">
+        {title} ·{" "}
+        <time dateTime={event.at}>
+          {new Date(event.at).toLocaleString("pt-PT", {
+            timeZone: "Europe/Lisbon",
+            dateStyle: "short",
+            timeStyle: "short",
+          })}
+        </time>
+        {!gift && agreed && day !== agreed && (
+          <span className="ml-2 font-semibold text-navy">
+            {day < agreed ? "Antecipada" : "Em atraso"}
+          </span>
+        )}
+      </p>
+    );
+  }
   async function chat() {
     setBusy(true);
     try {
@@ -255,6 +425,47 @@ export function Detail({ o, user }: { o: Row; user: string }) {
         ← As minhas partilhas
       </Link>
       <h1>Detalhes da partilha</h1>
+      <dialog
+        ref={report}
+        aria-labelledby="dispute-title"
+        onClose={() => setContest(undefined)}
+        className="m-auto rounded-2xl p-5 w-[min(92vw,460px)] backdrop:bg-navy/40 text-ink"
+      >
+        {contest && (
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const comment = new FormData(e.currentTarget).get("comment");
+              report.current?.close();
+              void act(o, "problema", { category: contest, comment });
+            }}
+          >
+            <h2 id="dispute-title">{disputes[contest]}</h2>
+            <label>
+              Motivo
+              <input
+                name="comment"
+                required
+                maxLength={600}
+                pattern={".*\\S.*"}
+              />
+            </label>
+            <div className="flex gap-2 flex-wrap">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => report.current?.close()}
+              >
+                Voltar
+              </button>
+              <button className="primary" disabled={busy}>
+                Comunicar incidente
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
       <dialog
         ref={dialog}
         aria-labelledby="date-warning"
@@ -309,227 +520,377 @@ export function Detail({ o, user }: { o: Row; user: string }) {
           </form>
         )}
       </dialog>
-      <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start wrap-anywhere">
-        <section className="grid gap-4 min-w-0">
-          <div className="panel grid gap-4">
-            <Summary o={o} user={user} />
-            <div className="border-t border-line pt-4 flex flex-wrap gap-5">
+      <div className="grid gap-5 min-w-0 wrap-anywhere">
+        <section className="panel grid gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+            <Summary o={o} user={user} detail />
+            <Period o={o} />
+          </div>
+          <Progress o={o} />
+        </section>
+        {error && (
+          <p role="alert" className="rounded-xl p-3 bg-danger-soft text-danger">
+            {error}
+          </p>
+        )}
+        {success && (
+          <p role="status" className="text-sm text-navy">
+            {success}
+          </p>
+        )}
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:grid-rows-[auto_1fr] items-start">
+          <aside className="panel grid gap-4 lg:col-start-2 lg:row-start-1">
+            <h2 className="text-lg">Participantes</h2>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
               {[o.owner, o.borrower].map((id) => (
-                <Link className="grid" key={id} href={"/utilizadores/" + id}>
-                  <span className="text-sm text-muted">
-                    {id === o.owner ? "Proprietário" : "Solicitante"}
+                <Link
+                  className="flex items-center gap-3 group"
+                  key={id}
+                  href={"/utilizadores/" + id}
+                >
+                  <MediaImage
+                    src={
+                      (id === o.owner ? o.ownerAvatar : o.borrowerAvatar) ||
+                      "/assets/user-round.svg"
+                    }
+                    width={48}
+                    height={48}
+                    alt=""
+                    className="rounded-full size-12 object-cover bg-sky shrink-0"
+                  />
+                  <span className="flex-1">
+                    <small className="block text-muted">
+                      {id === o.owner ? "Proprietário" : "Solicitante"}
+                    </small>
+                    <strong className="text-navy group-hover:underline">
+                      {person(id)}
+                    </strong>
                   </span>
-                  <strong className="underline">{person(id)}</strong>
+                  <Icon name="arrow-up-right" />
                 </Link>
               ))}
             </div>
             <button className="secondary" disabled={busy} onClick={chat}>
-              Abrir conversa
+              <Icon name="message-circle" /> Abrir conversa
             </button>
-          </div>
-          <div className="rounded-2xl bg-mint p-5 grid gap-3">
-            <h2>
-              {reserved.includes(o.status) || o.status === "pendente"
-                ? "Próximo passo"
-                : "Resultado"}
-            </h2>
-            <p>{nextStep[o.status]}</p>
-            <div className="flex gap-2 flex-wrap">
-              {Object.entries(steps).map(
-                ([k, v]) =>
-                  k !== "cancelar" &&
-                  actions[k as keyof typeof steps] && (
-                    <button
-                      key={k}
-                      disabled={busy}
-                      className={k === "recusar" ? "secondary" : "primary"}
-                      onClick={() => startAction(k as keyof typeof steps)}
-                    >
-                      {v}
-                    </button>
-                  ),
-              )}
-            </div>
-            {actions.cancelar && (
-              <details>
-                <summary className="text-danger font-semibold">
-                  Cancelar pedido
-                </summary>
-                <form
-                  className="grid gap-3 mt-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const comment = new FormData(e.currentTarget).get(
-                      "comment",
-                    );
-                    if (
-                      window.confirm("Confirmas o cancelamento desta partilha?")
-                    )
-                      void act(o, "cancelar", { comment });
-                  }}
-                >
-                  <label>
-                    Motivo do cancelamento
-                    <input name="comment" required maxLength={600} />
-                  </label>
-                  <button className="secondary" disabled={busy}>
-                    Confirmar cancelamento
-                  </button>
-                </form>
-              </details>
-            )}
-            {error && (
-              <p role="alert" className="text-danger">
-                {error}
-              </p>
-            )}
-            {success && <p role="status">{success}</p>}
-          </div>
-          {payment && (
-            <section className="panel grid gap-3">
-              <h2>Pagamento</h2>
-              <strong>{paymentLabels[payment]}</strong>
-              <p>Preço acordado: {priceLabel(o.terms.amount, o.terms.unit)}</p>
-              <p className="text-sm text-muted">
-                O pagamento é feito diretamente entre os participantes. A Ahoy
-                apenas regista as confirmações.
-              </p>
-              {pay && (
-                <button
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => act(o, pay)}
-                >
-                  {owner
-                    ? "Confirmar recebimento"
-                    : "Declarar que efetuei o pagamento"}
-                </button>
-              )}
-            </section>
-          )}
-          <div className="panel grid gap-3">
-            <h2>Avaliações e incidentes</h2>
-            {!o.reviews.length && !o.incidents.length && (
-              <p className="text-muted">Sem registos.</p>
-            )}
-            {o.status === "concluido" &&
-              !o.reviews.some((r) => r.author === user) && (
-                <form
-                  className="flex flex-wrap items-end gap-3"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const f = new FormData(e.currentTarget);
-                    void act(o, "avaliar", {
-                      rating: Number(f.get("rating")),
-                      ...(!owner && {
-                        artifactRating: Number(f.get("artifact")),
-                        comment: f.get("comment"),
-                      }),
-                    });
-                  }}
-                >
-                  {(owner
-                    ? [["rating", "Avaliar utilizador"]]
-                    : [
-                        ["rating", "Avaliar proprietário"],
-                        ["artifact", "Avaliar artefacto"],
-                      ]
-                  ).map(([n, label]) => (
-                    <label key={n}>
-                      {label}
-                      <select name={n} required defaultValue="">
-                        <option disabled value="">
-                          Selecionar
-                        </option>
-                        {[1, 2, 3, 4, 5].map((i) => (
-                          <option key={i}>{i}</option>
-                        ))}
-                      </select>
-                    </label>
+          </aside>
+          <div className="grid gap-4 min-w-0 empty:hidden lg:col-start-1 lg:row-start-1 lg:row-span-2">
+            {(o.status === "pendente" || actions.cancelar) && (
+              <section className="panel grid gap-3">
+                <h2 className="flex gap-2 items-center text-lg">
+                  <Icon name="clock-3" />
+                  Pedido
+                </h2>
+                {o.status === "pendente" &&
+                  (owner ? (
+                    <div className="flex gap-2 flex-wrap">
+                      {step("aceitar")}
+                      {step("recusar")}
+                    </div>
+                  ) : (
+                    <p>A aguardar decisão do proprietário</p>
                   ))}
-                  {!owner && (
-                    <label>
-                      Comentário ao artefacto
-                      <input name="comment" maxLength={600} />
-                    </label>
-                  )}
-                  <button disabled={busy} className="secondary">
-                    Enviar avaliação
-                  </button>
-                </form>
-              )}
-            {o.reviews.map((r) => (
-              <p key={r.author} className="text-sm">
-                {person(r.author)} · Participante · {r.rating}/5{" "}
-                {r.artifactRating && " · Artefacto " + r.artifactRating + "/5"}{" "}
-                {r.comment}
-              </p>
-            ))}
-            {(reserved.includes(o.status) || o.status === "concluido") && (
-              <details>
-                <summary>Comunicar incidente</summary>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const form = e.currentTarget;
-                    void act(o, "problema", {
-                      category: new FormData(form).get("category"),
-                      comment: new FormData(form).get("comment"),
-                    });
-                  }}
-                  className="mt-2 grid gap-2"
-                >
-                  <select name="category" aria-label="Tipo de problema">
-                    {categories
-                      .filter((c) =>
-                        c === "Falta de pagamento"
-                          ? canReportNonpayment(o, owner)
-                          : o.terms.type !== "doacao" ||
-                            !["Não devolução", "Devolução"].includes(c),
-                      )
-                      .map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                  </select>
-                  <input
-                    aria-label="Descrição do problema"
-                    name="comment"
-                    required
-                    maxLength={600}
-                  />
-                  <button disabled={busy} className="secondary">
-                    Registar
-                  </button>
-                </form>
-              </details>
+                {actions.cancelar && (
+                  <details>
+                    <summary className="text-danger font-semibold">
+                      Cancelar pedido
+                    </summary>
+                    <form
+                      className="grid gap-3 mt-3"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const comment = new FormData(e.currentTarget).get(
+                          "comment",
+                        );
+                        if (
+                          window.confirm(
+                            "Confirmas o cancelamento desta partilha?",
+                          )
+                        )
+                          void act(o, "cancelar", { comment });
+                      }}
+                    >
+                      <label>
+                        Motivo do cancelamento
+                        <input name="comment" required maxLength={600} />
+                      </label>
+                      <button className="secondary" disabled={busy}>
+                        Confirmar cancelamento
+                      </button>
+                    </form>
+                  </details>
+                )}
+              </section>
             )}
-            {o.incidents.map((i, n) => (
-              <p key={n} className="text-danger text-sm">
-                {person(i.author)} · {i.category || "Problema"} · {i.text}
-              </p>
-            ))}
+            {!closed && (
+              <>
+                <section className="panel grid gap-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h2 className="flex items-center gap-2 text-lg">
+                      <Icon name="package" />
+                      Entrega
+                    </h2>
+                    <span className="badge">
+                      {o.status === "entrega"
+                        ? "Por confirmar"
+                        : o.status === "pendente" || o.status === "aceite"
+                          ? "Pendente"
+                          : "Receção confirmada"}
+                    </span>
+                  </div>
+                  {stamp("entrega", "Registada")}
+                  {stamp("recebido", "Receção confirmada")}
+                  {dispute("Entrega contestada")}
+                  {step("entregar")}
+                  {step("receber")}
+                </section>
+                {!gift && (
+                  <section className="panel grid gap-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h2 className="flex items-center gap-2 text-lg">
+                        <Icon name="repeat-2" />
+                        Devolução
+                      </h2>
+                      <span className="badge">
+                        {o.status === "concluido"
+                          ? "Confirmada"
+                          : o.status === "devolucao"
+                            ? "Por confirmar"
+                            : "Pendente"}
+                      </span>
+                    </div>
+                    {stamp("devolucao", "Registada")}
+                    {stamp("devolvido", "Confirmada")}
+                    {early && (
+                      <div className="bg-sand rounded-xl p-3 text-sm grid gap-3">
+                        <strong>
+                          {early === "disponivel"
+                            ? "Devolução a partir de " + date(o.end)
+                            : labels[early]}
+                        </strong>
+                        {!owner &&
+                          (early === "disponivel" ||
+                            early === "antecipacaoRecusada") && (
+                            <button
+                              className="secondary"
+                              disabled={busy}
+                              onClick={() => act(o, "pedirAntecipacao")}
+                            >
+                              Solicitar devolução antecipada
+                            </button>
+                          )}
+                        {owner && early === "antecipacaoPedida" && (
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              className="primary"
+                              disabled={busy}
+                              onClick={() => act(o, "aceitarAntecipacao")}
+                            >
+                              Aceitar antecipação
+                            </button>
+                            <button
+                              className="secondary"
+                              disabled={busy}
+                              onClick={() => act(o, "recusarAntecipacao")}
+                            >
+                              Recusar
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {dispute("Devolução contestada")}
+                    {step("devolver")}
+                    {step("confirmar")}
+                  </section>
+                )}
+                {o.terms.type === "aluguer" && (
+                  <section className="panel grid gap-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <h2 className="flex items-center gap-2 text-lg">
+                        <Icon name="coins" />
+                        Pagamento
+                      </h2>
+                      <span className="badge">
+                        {payment ? paymentLabels[payment] : "Após a entrega"}
+                      </span>
+                    </div>
+                    <strong>{priceLabel(o.terms.amount, o.terms.unit)}</strong>
+                    <p className="text-sm text-muted">
+                      Pagamento direto entre os participantes.
+                    </p>
+                    {stamp("pagamentoDeclarado", "Declarado")}
+                    {stamp("pagamentoConfirmado", "Recebimento confirmado")}
+                    {dispute("Falta de pagamento")}
+                    {pay && (
+                      <button
+                        disabled={busy}
+                        className="primary"
+                        onClick={() => act(o, pay)}
+                      >
+                        {owner
+                          ? "Confirmar recebimento"
+                          : "Declarar que efetuei o pagamento"}
+                      </button>
+                    )}
+                  </section>
+                )}
+              </>
+            )}
           </div>
-        </section>
-        <aside className="panel grid gap-5">
-          <h2>Histórico da partilha</h2>
-          <ol className="ml-2 border-l border-line grid gap-5">
-            {timeline(o).map((e, i) => (
-              <li
-                className="relative pl-5 before:absolute before:-left-1.5 before:top-1.5 before:size-3 before:rounded-full before:bg-teal"
-                key={i}
-              >
-                <strong>{eventLabels[e.status]}</strong>
-                <p>{person(e.actor)}</p>
-                <time className="text-muted text-sm">
-                  {new Date(e.at).toLocaleString("pt-PT", {
-                    timeZone: "Europe/Lisbon",
-                  })}
-                </time>
-                {e.reason && <p>{e.reason}</p>}
-              </li>
-            ))}
-          </ol>
-        </aside>
+          <div
+            className={
+              "grid gap-4 min-w-0 " +
+              (closed
+                ? "lg:col-start-1 lg:row-start-1 lg:row-span-2"
+                : "lg:col-start-2 lg:row-start-2")
+            }
+          >
+            <details className="panel">
+              <summary className="font-bold text-navy">
+                Avaliações ({o.reviews.length})
+              </summary>
+              <div className="grid gap-3 mt-4">
+                {!o.reviews.length && o.status !== "concluido" && (
+                  <p className="text-muted text-sm">Sem avaliações.</p>
+                )}
+                {o.status === "concluido" &&
+                  !o.reviews.some((r) => r.author === user) && (
+                    <form
+                      className="flex flex-wrap items-end gap-3"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const f = new FormData(e.currentTarget);
+                        void act(o, "avaliar", {
+                          rating: Number(f.get("rating")),
+                          ...(!owner && {
+                            artifactRating: Number(f.get("artifact")),
+                            comment: f.get("comment"),
+                          }),
+                        });
+                      }}
+                    >
+                      {(owner
+                        ? [["rating", "Avaliar utilizador"]]
+                        : [
+                            ["rating", "Avaliar proprietário"],
+                            ["artifact", "Avaliar artefacto"],
+                          ]
+                      ).map(([n, label]) => (
+                        <label key={n}>
+                          {label}
+                          <select name={n} required defaultValue="">
+                            <option disabled value="">
+                              Selecionar
+                            </option>
+                            {[1, 2, 3, 4, 5].map((i) => (
+                              <option key={i}>{i}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                      {!owner && (
+                        <label>
+                          Comentário ao artefacto
+                          <input name="comment" maxLength={600} />
+                        </label>
+                      )}
+                      <button disabled={busy} className="secondary">
+                        Enviar avaliação
+                      </button>
+                    </form>
+                  )}
+                {o.reviews.map((r) => (
+                  <p key={r.author} className="text-sm">
+                    {person(r.author)} · Participante · {r.rating}/5{" "}
+                    {r.artifactRating &&
+                      " · Artefacto " + r.artifactRating + "/5"}{" "}
+                    {r.comment}
+                  </p>
+                ))}
+              </div>
+            </details>
+            <details className="panel">
+              <summary className="font-bold text-navy">
+                Incidentes ({o.incidents.length})
+              </summary>
+              <div className="mt-4 grid gap-3">
+                {(reserved.includes(o.status) || o.status === "concluido") && (
+                  <details>
+                    <summary>Comunicar incidente</summary>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const form = e.currentTarget;
+                        void act(o, "problema", {
+                          category: new FormData(form).get("category"),
+                          comment: new FormData(form).get("comment"),
+                        });
+                      }}
+                      className="mt-2 grid gap-2"
+                    >
+                      <select name="category" aria-label="Tipo de problema">
+                        {categories
+                          .filter(
+                            (c) =>
+                              !(c in disputes) &&
+                              (o.terms.type !== "doacao" ||
+                                !["Não devolução", "Devolução"].includes(c)),
+                          )
+                          .map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                      </select>
+                      <input
+                        aria-label="Descrição do problema"
+                        name="comment"
+                        required
+                        maxLength={600}
+                      />
+                      <button disabled={busy} className="secondary">
+                        Registar
+                      </button>
+                    </form>
+                  </details>
+                )}
+                {o.incidents.map((i, n) => (
+                  <div key={n} className="text-sm grid gap-1">
+                    <strong>
+                      {i.category || "Problema"} · {person(i.author)}
+                    </strong>
+                    <span className="text-muted">
+                      {date(i.at)}{" "}
+                      {i.resolvedAt && " · Resolvido em " + date(i.resolvedAt)}
+                    </span>
+                    <p>{i.text}</p>
+                  </div>
+                ))}
+              </div>
+            </details>
+            <details className="panel">
+              <summary className="font-bold text-navy">
+                Histórico da partilha
+              </summary>
+              <ol className="ml-2 mt-5 border-l border-line grid gap-5">
+                {timeline(o).map((e, i) => (
+                  <li
+                    className="relative pl-5 before:absolute before:-left-1.5 before:top-1.5 before:size-3 before:rounded-full before:bg-teal"
+                    key={i}
+                  >
+                    <strong>{eventLabels[e.status]}</strong>
+                    <p>{person(e.actor)}</p>
+                    <time className="text-muted text-sm">
+                      {new Date(e.at).toLocaleString("pt-PT", {
+                        timeZone: "Europe/Lisbon",
+                      })}
+                    </time>
+                    {e.reason && <p>{e.reason}</p>}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          </div>
+        </div>
       </div>
     </>
   );
