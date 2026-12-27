@@ -1,5 +1,8 @@
 import {
   categories,
+  agreedDay,
+  paymentAction,
+  canReportNonpayment,
   locked,
   lisbonDay,
   reserved,
@@ -215,7 +218,16 @@ export async function requestArtifact(
   return { id: op.id };
 }
 export async function changeOperation(user: string, input: unknown) {
-  const { id, opId, action, category, rating, artifactRating, comment } = z
+  const {
+    id,
+    opId,
+    action,
+    category,
+    rating,
+    artifactRating,
+    comment,
+    confirmedDay,
+  } = z
     .object({
       id: z.string(),
       opId: z.string(),
@@ -229,7 +241,10 @@ export async function changeOperation(user: string, input: unknown) {
         "confirmar",
         "avaliar",
         "problema",
+        "declararPagamento",
+        "confirmarPagamento",
       ]),
+      confirmedDay: z.string().optional(),
       category: z.enum(categories).default("Outro"),
       rating: z.number().int().min(1).max(5).optional(),
       artifactRating: z.number().int().min(1).max(5).optional(),
@@ -263,7 +278,16 @@ export async function changeOperation(user: string, input: unknown) {
     });
   }
   let availability = doc.item.status ?? "ativo";
-  if (action === "avaliar") {
+  if (action === "declararPagamento" || action === "confirmarPagamento") {
+    requireThat(
+      paymentAction(op, owner) === action,
+      "Não podes registar este pagamento neste estado.",
+      403,
+    );
+    const declared = action === "declararPagamento";
+    target.payment = declared ? "declarado" : "confirmado";
+    record(target, declared ? "pagamentoDeclarado" : "pagamentoConfirmado");
+  } else if (action === "avaliar") {
     requireThat(
       op.status === "concluido" && !op.reviews.some((r) => r.author === user),
       "Avaliação já enviada ou partilha por concluir.",
@@ -288,6 +312,12 @@ export async function changeOperation(user: string, input: unknown) {
         !["Não devolução", "Devolução"].includes(category),
       "Categoria inválida para doações.",
     );
+    if (category === "Falta de pagamento")
+      requireThat(
+        canReportNonpayment(op, owner),
+        "Não podes comunicar falta de pagamento nesta partilha.",
+        403,
+      );
     target.incidents.push({ author: user, text: comment, category, at: now });
     record(target, "incidente");
   } else {
@@ -330,10 +360,26 @@ export async function changeOperation(user: string, input: unknown) {
             ? "indisponivel"
             : "ativo";
     }
+    const agreed = agreedDay(op, action);
+    const today = lisbonDay(now);
+    const outside = agreed && agreed !== today;
+    if (outside)
+      requireThat(
+        confirmedDay === today && comment,
+        "Confirma a data de hoje e justifica a diferença face à data acordada.",
+      );
+    const reason = outside || action === "cancelar" ? comment : undefined;
+    // Include rentals already in progress when this field was introduced.
+    if (op.terms.type === "aluguer" && agreed !== undefined)
+      target.payment ??= "pendente";
     target.status = next;
-    if (action === "receber") record(target, "recebido");
-    if (action === "confirmar") record(target, "devolvido");
-    record(target, next, action === "cancelar" ? comment : undefined);
+    if (action === "receber") record(target, "recebido", reason);
+    if (action === "confirmar") record(target, "devolvido", reason);
+    record(
+      target,
+      next,
+      action === "receber" || action === "confirmar" ? undefined : reason,
+    );
   }
   const result = await listings.updateOne(
     {

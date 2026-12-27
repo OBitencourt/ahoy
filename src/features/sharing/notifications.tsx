@@ -106,6 +106,8 @@ const styles: Record<NonNullable<Notice["kind"]>, [string, string]> = {
   grupo: ["package", "bg-mint"],
   avaliacao: ["star", "bg-sand"],
   incidente: ["triangle-alert", "bg-danger-soft"],
+  pagamentoDeclarado: ["coins", "bg-sand"],
+  pagamentoConfirmado: ["circle-check", "bg-mint"],
 };
 export default function Notifications({
   compact = false,

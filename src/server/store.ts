@@ -36,6 +36,7 @@ export type Operation = {
     | "curso"
     | "devolucao"
     | "cancelado";
+  payment?: "pendente" | "declarado" | "confirmado";
   start: string;
   end: string;
   created: string;
@@ -47,6 +48,8 @@ export type Operation = {
       | "recebido"
       | "devolvido"
       | "avaliacao"
+      | "pagamentoDeclarado"
+      | "pagamentoConfirmado"
       | "incidente";
     reason?: string;
     at: string;

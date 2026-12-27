@@ -58,7 +58,14 @@ try {
     await import("../src/server/artifacts.ts");
   const { history, notices } = await import("../src/server/community.ts");
   const { listings } = await import("../src/server/store.ts");
-  const { late } = await import("../src/features/sharing/flow.ts");
+  const { late, lisbonDay, paymentStatus } =
+    await import("../src/features/sharing/flow.ts");
+  const today = lisbonDay(new Date().toISOString());
+  const exception = { confirmedDay: today, comment: "Ajuste combinado" };
+  const unpaid = {
+    category: "Falta de pagamento",
+    comment: "Ainda não recebi.",
+  };
   for (const type of ["emprestimo", "aluguer", "doacao"]) {
     const id = type;
     await listings.insertOne({
@@ -128,12 +135,45 @@ try {
     assert.equal((await state()).status, "aceite");
     await assert.rejects(act("b", "receber"));
     await assert.rejects(act("b", "entregar"));
-    await act("a", "entregar");
+    const dated = async (user, action, event) => {
+      if (type === "doacao") return act(user, action);
+      for (const extra of [
+        {},
+        { comment: "Sem confirmação" },
+        { ...exception, comment: "  " },
+        { ...exception, confirmedDay: "2001-01-01" },
+      ])
+        await assert.rejects(act(user, action, extra), { status: 400 });
+      const before = await state();
+      await act(user, action, exception);
+      const after = await state();
+      assert.equal(after.start, before.start);
+      assert.equal(after.end, before.end);
+      const entry = after.events.find((e) => e.status === event);
+      assert.equal(entry.reason, exception.comment);
+      assert.equal(entry.actor, user);
+      assert.equal(lisbonDay(entry.at), today);
+    };
+    await assert.rejects(act("b", "declararPagamento"));
+    await assert.rejects(act("a", "problema", unpaid));
+    await dated("a", "entregar", "entrega");
+    await assert.rejects(act("a", "confirmarPagamento"));
+    await assert.rejects(act("a", "declararPagamento"));
+    await assert.rejects(act("c", "declararPagamento"));
+    await assert.rejects(act("b", "problema", unpaid));
+    if (type === "aluguer") {
+      assert.equal((await state()).payment, "pendente");
+      await assert.rejects(act("a", "problema", { ...unpaid, comment: " " }));
+    } else {
+      assert.equal(paymentStatus(await state()), undefined);
+      await assert.rejects(act("a", "problema", unpaid));
+      await assert.rejects(act("b", "declararPagamento"));
+    }
     await assert.rejects(act("a", "receber"));
     await assert.rejects(act("b", "cancelar", { comment: "x" }));
     await assert.rejects(act("a", "avaliar", { rating: 4 }));
     await act("b", "problema", { category: "Entrega", comment: "teste" });
-    await act("b", "receber");
+    await dated("b", "receber", "recebido");
     await assert.rejects(act("b", "receber"));
     if (type !== "doacao") {
       assert(late(await state(), "2099-01-03T00:00:00Z"));
@@ -148,9 +188,9 @@ try {
             (n) => n.id === "atraso" + opId,
           ),
         );
-      await act("b", "devolver");
+      await dated("b", "devolver", "devolucao");
       await assert.rejects(act("b", "confirmar"));
-      await act("a", "confirmar");
+      await dated("a", "confirmar", "devolvido");
       await available("ativo");
     } else await available("concluido");
     await assert.rejects(act("b", "devolver"));
@@ -171,6 +211,71 @@ try {
       detail.reviews.map((r) => r.artifactRating),
       [4],
     );
+    if (type === "aluguer") {
+      assert.equal(row.payment, "pendente");
+      const reports = await Promise.allSettled([
+        act("a", "problema", unpaid),
+        act("a", "problema", unpaid),
+      ]);
+      assert.equal(reports.filter((r) => r.status === "fulfilled").length, 1);
+      await act("b", "declararPagamento");
+      assert.equal((await state()).payment, "declarado");
+      await assert.rejects(act("b", "declararPagamento"));
+      await assert.rejects(act("b", "confirmarPagamento"));
+      await assert.rejects(act("c", "confirmarPagamento"));
+      await assert.rejects(act("a", "problema", unpaid));
+      await act("a", "confirmarPagamento");
+      await assert.rejects(act("a", "confirmarPagamento"));
+      const settled = await state();
+      assert.equal(settled.status, "concluido");
+      assert.equal(settled.payment, "confirmado");
+      assert.equal(
+        settled.incidents.filter((i) => i.category === unpaid.category).length,
+        1,
+      );
+      for (const [kind, actor, recipient] of [
+        ["pagamentoDeclarado", "b", "a"],
+        ["pagamentoConfirmado", "a", "b"],
+      ]) {
+        const event = settled.events.find((e) => e.status === kind);
+        assert.equal(event.actor, actor);
+        assert.equal(lisbonDay(event.at), today);
+        assert(
+          (await notices(recipient)).items.some(
+            (n) => n.kind === kind && n.href === "/partilhas/" + opId,
+          ),
+        );
+        assert(!(await notices(actor)).items.some((n) => n.kind === kind));
+      }
+      await available("ativo");
+      opId = (await requestArtifact("b", "b", { id, start: today, end: today }))
+        .id;
+      await act("a", "aceitar");
+      await act("a", "entregar");
+      await act("b", "declararPagamento");
+      await act("a", "confirmarPagamento");
+      assert.equal((await state()).status, "entrega");
+      await assert.rejects(act("a", "problema", unpaid));
+      await act("b", "receber");
+      await act("b", "devolver");
+      await act("a", "confirmar");
+      assert.equal((await state()).payment, "confirmado");
+      const legacy = {
+        ...row,
+        id: crypto.randomUUID(),
+        reviews: [],
+        incidents: [],
+        events: [],
+      };
+      delete legacy.payment;
+      delete legacy.owner;
+      delete legacy.listing;
+      await listings.updateOne({ _id: id }, { $push: { operations: legacy } });
+      opId = legacy.id;
+      assert.equal(paymentStatus(await state()), "semRegisto");
+      await assert.rejects(act("a", "problema", unpaid));
+      await assert.rejects(act("b", "declararPagamento"));
+    }
     console.log(type, "OK");
   }
   const { manageGroup, markSeen, inbox, readThread, openThread, sendMessage } =
@@ -243,7 +348,6 @@ try {
     start: "",
     end: "",
   });
-  const { lisbonDay } = await import("../src/features/sharing/flow.ts");
   assert.equal(lisbonDay("2026-07-14T23:15:00Z"), "2026-07-15");
   assert.equal(lisbonDay("2026-01-14T23:15:00Z"), "2026-01-14");
   const { status: ignored, ...legacyItem } = privateItem;
@@ -286,7 +390,7 @@ try {
   const step = (user, action, extra = {}) =>
     changeOperation(user, { id: "active", opId: active.id, action, ...extra });
   await step("admin", "aceitar");
-  await step("admin", "entregar");
+  await step("admin", "entregar", exception);
   const group = (await openThread("member", { group: id })).id;
   await threads.insertOne({
     _id: "private",
@@ -420,9 +524,9 @@ try {
   await assert.rejects(change("peer", "sair"), { status: 409 });
   assert.equal((await listings.findOne({ _id: "active" })).deleted, false);
   assert(await threads.findOne({ _id: group }));
-  await step("member", "receber");
-  await step("member", "devolver");
-  await step("admin", "confirmar");
+  await step("member", "receber", exception);
+  await step("member", "devolver", exception);
+  await step("admin", "confirmar", exception);
   await step("member", "avaliar", { rating: 4, artifactRating: 5 });
   assert.equal((await artifactDetail("active", "peer")).reviews.length, 1);
   await change("peer", "sair");

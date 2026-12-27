@@ -13,6 +13,8 @@ export const labels = {
   devolvido: "Devolução confirmada",
   avaliacao: "Avaliação enviada",
   incidente: "Problema comunicado",
+  pagamentoDeclarado: "Pagamento declarado pelo solicitante",
+  pagamentoConfirmado: "Recebimento confirmado pelo proprietário",
 };
 export const steps = {
   aceitar: "Aceitar",
@@ -28,6 +30,7 @@ export const categories = [
   "Não devolução",
   "Entrega",
   "Devolução",
+  "Falta de pagamento",
   "Outro",
 ] as const;
 export const reserved: Operation["status"][] = [
@@ -66,6 +69,41 @@ export function lisbonDay(now: string) {
     new Date(now),
   );
 }
+export function agreedDay(o: Operation, action: string) {
+  if (o.terms.type === "doacao") return;
+  if (action === "entregar" || action === "receber") return o.start;
+  if (action === "devolver" || action === "confirmar") return o.end;
+}
+
+export const paymentLabels = {
+  pendente: "Pagamento pendente",
+  declarado: "Pagamento por confirmar",
+  confirmado: "Pagamento confirmado",
+  semRegisto: "Pagamento não registado",
+};
+
+export function paymentStatus(o: Operation) {
+  if (o.terms.type !== "aluguer") return;
+  if (o.status === "concluido") return o.payment ?? "semRegisto";
+  if (["entrega", "curso", "devolucao"].includes(o.status))
+    return o.payment ?? "pendente";
+}
+
+export function paymentAction(o: Operation, owner: boolean) {
+  const state = paymentStatus(o);
+  if (!owner && state === "pendente") return "declararPagamento";
+  if (owner && state === "declarado") return "confirmarPagamento";
+}
+
+export function canReportNonpayment(o: Operation, owner: boolean) {
+  const state = paymentStatus(o);
+  return (
+    owner &&
+    (state === "pendente" || state === "declarado") &&
+    !o.incidents.some((i) => i.category === "Falta de pagamento")
+  );
+}
+
 export function late(o: Operation, now: string) {
   return (
     o.terms.type !== "doacao" &&

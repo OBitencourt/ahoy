@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { priceLabel } from "@/src/utils/artifactDetails";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -9,6 +9,12 @@ import MediaImage from "@/src/components/mediaImage";
 import type { sharingRows } from "@/src/server/community";
 import {
   steps,
+  agreedDay,
+  lisbonDay,
+  paymentLabels,
+  paymentStatus,
+  paymentAction,
+  canReportNonpayment,
   labels,
   reserved,
   transitions,
@@ -37,6 +43,7 @@ const nextStep = {
   recusado: "Pedido encerrado pelo proprietário.",
 };
 function Summary({ o, user }: { o: Row; user: string }) {
+  const payment = paymentStatus(o);
   return (
     <div className="flex items-start gap-4 min-w-0 flex-1">
       {o.photo && (
@@ -51,6 +58,7 @@ function Summary({ o, user }: { o: Row; user: string }) {
       <div className="grid gap-1 text-sm wrap-anywhere">
         <div className="flex flex-wrap gap-2">
           <span className="badge">{labels[o.status]}</span>
+          {payment && <span className="badge">{paymentLabels[payment]}</span>}
           {o.overdue && (
             <strong className="text-danger">Devolução em atraso</strong>
           )}
@@ -183,6 +191,21 @@ export function Detail({ o, user }: { o: Row; user: string }) {
   const owner = o.owner === user,
     other = owner ? o.borrower : o.owner;
   const actions = transitions(o, owner);
+  const payment = paymentStatus(o);
+  const pay = paymentAction(o, owner);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [warning, setWarning] = useState<{
+    action: keyof typeof steps;
+    agreed: string;
+    today: string;
+  }>();
+  function startAction(action: keyof typeof steps) {
+    const agreed = agreedDay(o, action);
+    const today = lisbonDay(new Date().toISOString());
+    if (!agreed || agreed === today) return void act(o, action);
+    setWarning({ action, agreed, today });
+    dialog.current?.showModal();
+  }
   const person = (id: string) => (id === o.owner ? o.ownerName : o.name);
   const router = useRouter(),
     [busy, setBusy] = useState(false),
@@ -232,6 +255,60 @@ export function Detail({ o, user }: { o: Row; user: string }) {
         ← As minhas partilhas
       </Link>
       <h1>Detalhes da partilha</h1>
+      <dialog
+        ref={dialog}
+        aria-labelledby="date-warning"
+        onClose={() => setWarning(undefined)}
+        className="m-auto rounded-2xl p-5 w-[min(92vw,460px)] max-h-[85dvh] backdrop:bg-navy/40 text-ink"
+      >
+        {warning && (
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const comment = new FormData(e.currentTarget).get("comment");
+              dialog.current?.close();
+              void act(o, warning.action, {
+                confirmedDay: warning.today,
+                comment,
+              });
+            }}
+          >
+            <h2 id="date-warning">
+              {steps[warning.action]}{" "}
+              {warning.today < warning.agreed ? "antes" : "depois"} da data
+              acordada
+            </h2>
+            <p>
+              Data acordada: {date(warning.agreed)}
+              <br />
+              Hoje em Lisboa: {date(warning.today)}
+            </p>
+            <label>
+              Motivo da diferença
+              <input
+                required
+                name="comment"
+                pattern={".*\\S.*"}
+                maxLength={600}
+                title="Indica o motivo da diferença."
+              />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => dialog.current?.close()}
+              >
+                Voltar
+              </button>
+              <button className="primary" disabled={busy}>
+                Confirmar e continuar
+              </button>
+            </div>
+          </form>
+        )}
+      </dialog>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start wrap-anywhere">
         <section className="grid gap-4 min-w-0">
           <div className="panel grid gap-4">
@@ -266,7 +343,7 @@ export function Detail({ o, user }: { o: Row; user: string }) {
                       key={k}
                       disabled={busy}
                       className={k === "recusar" ? "secondary" : "primary"}
-                      onClick={() => act(o, k)}
+                      onClick={() => startAction(k as keyof typeof steps)}
                     >
                       {v}
                     </button>
@@ -308,6 +385,28 @@ export function Detail({ o, user }: { o: Row; user: string }) {
             )}
             {success && <p role="status">{success}</p>}
           </div>
+          {payment && (
+            <section className="panel grid gap-3">
+              <h2>Pagamento</h2>
+              <strong>{paymentLabels[payment]}</strong>
+              <p>Preço acordado: {priceLabel(o.terms.amount, o.terms.unit)}</p>
+              <p className="text-sm text-muted">
+                O pagamento é feito diretamente entre os participantes. A Ahoy
+                apenas regista as confirmações.
+              </p>
+              {pay && (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => act(o, pay)}
+                >
+                  {owner
+                    ? "Confirmar recebimento"
+                    : "Declarar que efetuei o pagamento"}
+                </button>
+              )}
+            </section>
+          )}
           <div className="panel grid gap-3">
             <h2>Avaliações e incidentes</h2>
             {!o.reviews.length && !o.incidents.length && (
@@ -368,7 +467,7 @@ export function Detail({ o, user }: { o: Row; user: string }) {
             ))}
             {(reserved.includes(o.status) || o.status === "concluido") && (
               <details>
-                <summary>Comunicar dano ou não devolução</summary>
+                <summary>Comunicar incidente</summary>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -382,10 +481,11 @@ export function Detail({ o, user }: { o: Row; user: string }) {
                 >
                   <select name="category" aria-label="Tipo de problema">
                     {categories
-                      .filter(
-                        (c) =>
-                          o.terms.type !== "doacao" ||
-                          !["Não devolução", "Devolução"].includes(c),
+                      .filter((c) =>
+                        c === "Falta de pagamento"
+                          ? canReportNonpayment(o, owner)
+                          : o.terms.type !== "doacao" ||
+                            !["Não devolução", "Devolução"].includes(c),
                       )
                       .map((c) => (
                         <option key={c}>{c}</option>
